@@ -20,7 +20,8 @@ $skipped = @()
 foreach ($c in ($cands | Where-Object { $_ -and (Test-Path -LiteralPath $_) })) {
   $v = ''
   try {
-    $v = (& $c -c 'import sys;print("%d.%d" % sys.version_info[:2]);sys.exit(0 if sys.version_info >= (3,10) else 3)' 2>$null) | Out-String
+    # 防回潮：Windows PowerShell 5.1 传原生参数会切坏内层双引号（实测假报 NO_PYTHON）——这里的 python 片段只用单引号，外层用双引号。
+    $v = (& $c -c "import sys;print('%d.%d' % sys.version_info[:2]);sys.exit(0 if sys.version_info >= (3,10) else 3)" 2>$null) | Out-String
   } catch { $v = '' }
   if ($LASTEXITCODE -eq 0 -and $v.Trim()) { $py = $c; $ver = $v.Trim(); break }
   $skipped += ($c + $(if ($v.Trim()) { ' (版本 ' + $v.Trim() + ')' } else { ' (不可执行，可能是商店占位)' }))
