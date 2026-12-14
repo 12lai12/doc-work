@@ -1,0 +1,165 @@
+# 定标段 · 环境自查手册（跨机器）
+
+服务于：定标段。过关判据 = 一句话能说出用什么渲染、用什么写、交付什么扩展名。凡本文出现的数值都是**量级示例**，按你的机器与模板实测为准。
+
+## 解释器来源：先确认，别凭记忆填
+- 先确认 python 从哪来：**宿主捆绑解释器 / 系统 python / venv**，三选一记进本轮口径，别凭记忆填路径。（在 DSH 宿主里可用 `load_workspace_dependencies` 现取捆绑 python 与自带库版本，其他宿主用 `python -c "import sys; print(sys.executable)"` 自证。）
+- 脚本入口已固化优先级：`python scripts/docwk.py …`；Windows 上 `python` 不在 PATH 时 `pwsh -File scripts/docwk.ps1 …` 按 `DOC_WORK_PYTHON` → 宿主捆绑解释器 → PATH 找。也可用环境变量直接钉死：`DOC_WORK_PYTHON=<解释器绝对路径>`。
+- 找不到某工具先怀疑是宿主实现换了名字或方式，别急着重试、别急着安装。
+
+## 渲染/转换三级通道
+`docwk.py render` 已固化顺序，**每次实际走哪条会打印 `CHANNEL=`**：
+
+1. **① Office COM**（Windows 且装了 Microsoft Word/Excel/PowerPoint）→ `CHANNEL=word`，版式真值。
+2. **② LibreOffice Kit**（DSH 桌面端自带的无头渲染库；其他机器可用 `DOC_WORK_KIT_CLI` 指到 kit 的 `cli.js`）→ `CHANNEL=kit`。
+3. **③ 系统 LibreOffice**（`soffice --headless` 转 PDF ＋ PyMuPDF 光栅化）→ `CHANNEL=lo`。
+
+- **②③是降级通道，线宽/灰线/分页与 Word 有差，必须把 `CHANNEL=` 写进交付说明**，别让读者拿 Kit 图去对 Word 版式。
+- 开局先跑 `docwk.py doctor`：打印 `WORD_COM / KIT / SOFFICE / PYLIBS / PDFLIBS / 建议通道`，据此决定走哪条；`CHANNEL=none` 表示三条都不通，装任一个（见 README 依赖矩阵）。
+- 对照两条通道判同一页：`docwk.py render IN.docx --out <任务目录> --pages 1` 看 `CHANNEL=word`，再 `$env:DOCWK_FORCE_KIT='1'` 后重跑（bash 系用 `DOCWK_FORCE_KIT=1`）看 `CHANNEL=kit`。
+
+## LibreOffice Kit（通道②）
+- Kit 是宿主/库形态，**不要写死 node 与 cli.js 的绝对路径**：指向 cli.js 用 `DOC_WORK_KIT_CLI=<绝对路径>\cli.js`（Node 本体可用 `DOC_WORK_NODE` 指定）；DSH 桌面端自带 Kit，脚本能自动探测到，非 DSH 环境没有它也照常工作（走 Word / 系统 LibreOffice）。
+- 命令形态：`render --input <file> --output-dir <新目录> [--dpi 300] [--pages "1,2"]`；`convert --input <office文件> --output <新.pdf>`。
+- **`--pages` 只认逗号列表或 all，不认区间**：`--pages 1-2` 报 `--pages must be all or comma-separated one-based page numbers`；要 1~3 页就写 `1,2,3`——`word_pagepng.ps1` 内部已把区间展开。
+- **`--output-dir` 必须是尚不存在的目录**：已存在即报 `EEXIST: file already exists, mkdir`，失败退出码 1。先建父目录再渲。
+- **中文路径可直接喂 Kit**（十余次实测：中文文件名的 docx/pdf 全部成功，无编码问题）。「先 ASCII 化」那条只对**别的外部工具**报编码/路径错时适用，别预先把 Kit 的输入复制一遍。
+- 格式支持：**.doc→.docx 可以**（带嵌入图的 .doc 样本转出段数与图数正常）；**docx→.doc 不行**（`unsupported-format`）。所以「原件是 .doc」时先转 docx 再量、再交付 docx。
+- 每次 convert 都会回 `missingFonts: ["Courier"]` 一类噪声（文档里没有该字体），不影响结果，别为它折腾字体。
+- Kit 没有 docx→doc（报 unsupported-format）。原件是 .doc 时：先 Kit/LibreOffice 转 docx 干活，**交付时用 Word 另存回 .doc**（见下「支持矩阵」）；只有 Word 也不可用时才交 .docx 并先报用户确认。
+- pdf→txt、pdf→docx 不支持（PDF 转 docx 用 pdf2docx 库，见 `formats/pdf.md` 与下「依赖矩阵」）。
+- **别默认 pandoc 存在**：很多机器没装（探针：`Get-Command pandoc` / `which pandoc`，为空就是没有）。抽文本用 python-docx / pdf_probe.py / openpyxl，别写 pandoc 命令。
+- 要「标题→真实页码」：优先用 Word COM 实测（`Range.Information(3)`，见 `cheatsheet.md` D 节）；Word 不可用时降级为 Kit/LibreOffice 转 PDF 读 `/Outlines`（`toc_from_pdf.py`），不需要截图、不需要 OCR——但**这套页码是降级通道口径，须写进交付说明**。
+
+## 系统 LibreOffice 通道（通道③）
+- 常见安装位置——Win：`%ProgramFiles%\LibreOffice\program\soffice.exe`（32 位装在 `%ProgramFiles(x86)%` 下）；macOS：`/Applications/LibreOffice.app/Contents/MacOS/soffice`；Linux：发行版包名（`apt install libreoffice` / `dnf install libreoffice` / `snap install libreoffice`）后 `soffice` 在 PATH。
+- 一条命令验证存在：`soffice --version`（PowerShell 亦可 `Get-Command soffice`）。不在 PATH 就用 `DOC_WORK_SOFFICE=<soffice 绝对路径>` 指给脚本，脚本顺序为 `DOC_WORK_SOFFICE` → PATH → 各平台常见位置。
+- 命令形态：`soffice --headless --convert-to pdf --outdir <目录> <文件>`；`docwk.py render` 的通道③即「转 PDF ＋ PyMuPDF 逐页光栅化」，打印 `CHANNEL=lo`。
+- **风险与应对**：LibreOffice 的版式/分页与 Word 可能不一致（字体替换、行距、表格断页）。**页码以 Word 为准**；没有 Word 时只能用 `toc-from-pdf` 口径回填，并在交付说明写明「页码来自 LibreOffice 渲染，与 Word 打开可能有 1 页级差异」。首版交付前最好请用户用 Word 打开确认一次页码。
+- headless 并发要注意同用户 profile 锁：多条转换串行跑，或各自指定独立 `-env:UserInstallation=<目录>`。
+
+## Office COM：Word / Excel / PowerPoint（仅 Windows ＋ 装了 Microsoft Office）
+- **本节点全部只适用于 Windows。**macOS/Linux 无 COM，直接走通道②③；下面的实操纪律在 Windows 上仍然有效。
+- **怎么自己验装的是不是真 Word**（别照抄别人的结论）：先跑 `docwk.py doctor` 看 `WORD_COM`；或 PowerShell 探针：
+  ```powershell
+  foreach ($p in 'Word.Application','Excel.Application','PowerPoint.Application') {
+    $v = (Get-ItemProperty "Registry::HKEY_CLASSES_ROOT\$p\CurVersion" -EA SilentlyContinue).'(default)'
+    "$p -> $v" }
+  # 再启动一次实测：
+  $w = New-Object -ComObject Word.Application; $w.Version; $w.Quit()
+  ```
+  正常应见 `16.0` 一类版本串与 `WINWORD.EXE`。**WPS 的 ProgID 是 `KWPS.Application`（电子表格 `ET.Application`、演示 `WPP.Application`）**：若 CurVersion 指向 WPS 或 `Word.Application` 干脆没注册，那是 WPS 顶替，行为与真 Word 不同（域更新、导出参数不一致），按 COM 不可用走降级通道，别拿 WPS 当 Word 用。
+- **可用时应当验通这几件事**：`Word.Application` 创建＋读 `Version`；只读打开 docx、`ComputeStatistics(2)` 取页数、`ComputeStatistics(0)` 取字数、`ExportAsFixedFormat` 导出 PDF、`SaveAs2(…,0)` 另存 **.doc**；`Excel.Application` 打开 xlsx ＋ `CalculateFullRebuild`；`PowerPoint.Application` 打开 pptx ＋ `Slides.Count`。任一项红就是本机能力缺，记进 doctor 结论，别硬试第二遍。
+- **典型失败不是「没装 Office」，是沙箱/权限受限**：受限沙箱禁命名管道与跨进程 RPC，COM 激活报 `80080005 CO_E_SERVER_EXEC_FAILURE` 或 `0x800A13E9`——那是执行模式问题。受限时按各通道降级（版式→通道②③；页码→PDF `/Outlines`；重算→见 xlsx 节），要 COM 就得放权到不受限的执行模式，不是装软件。
+- 用 COM 的规矩不变：`Visible=$false`、`DisplayAlerts=0`、**只读打开**（`Documents.Open(p,$false,$true)`）、`finally { $w.Quit() }` ＋ `ReleaseComObject`；只 Close 会留进程锁文件。
+- 进入脚本前先 `Get-Process WINWORD -EA SilentlyContinue | Stop-Process -Force`，退出后同样清一次——残留进程会锁文件，也会让 `Documents.Open` 长时间不返回（历史上「打包成 .ps1 就卡住」多半是它）。
+- **耗时量级（示例值，按你的机器实测为准）**：Word 打开＋Repaginate＋取页数＋导 2 页 PDF ≈ 5 秒；Excel 打开＋`CalculateFullRebuild` ≈ 2 秒；PowerPoint 打开＋`Slides.Count` ≈ 3 秒。超 60 秒未返回就杀掉进程重试一次，仍不行改走降级通道。量法：`Measure-Command { … }`。
+- **页数以 Word 为准**：同一份 docx 用 Word 与 Kit/LibreOffice 各量一次页数（差值 1 页很常见，且方向稳定——示例：Word 15 / Kit 16）。回填目录别用降级通道的页数；两路不一致时把差值写进交付说明。
+
+## Kit / LibreOffice 支持矩阵
+- `.doc → .docx` ✅、`.docx → .pdf` ✅、`.xlsx → .pdf` ✅、`.pptx → .pdf` ✅；**`.docx → .doc` ❌**（`unsupported-format`）。
+- 所以「原件是 .doc 要交 .doc」时：先转 docx 干活，**交付时用 Word `SaveAs2($out, 0)` 另存回 .doc**；别报「写不出该格式」。
+- 系统 LibreOffice 反而能做 docx→doc（`--convert-to doc`），但这是「Word 也不可用」时的末路选项：版式有差，交前须报用户确认。
+- Kit 回 `missingFonts:["Courier"]` 一类是噪声（文档里没有该字体），不影响结果。
+- 矩阵是**通道能力**层面的通则；具体到你手上的文件，用 `docwk.py render` / `soffice --convert-to` 各跑一次自证。
+
+## 依赖矩阵（Python 库）
+**① 三件套读写——`pip install` 即装即用：**
+
+| 库 | 用途 | 探针 |
+|---|---|---|
+| python-docx | docx 读写 | `python -c "import docx; print(docx.__version__)"` |
+| openpyxl | xlsx 读写 | `python -c "import openpyxl; print(openpyxl.__version__)"` |
+| python-pptx | pptx 读写 | `python -c "import pptx; print(pptx.__version__)"` |
+| lxml | OOXML 底层 | `python -c "import lxml.etree"` |
+| Pillow | 像素/图片 | `python -c "import PIL; print(PIL.__version__)"` |
+
+**② PDF 扩展——按需装，或把已含它们的目录指到 `DOC_WORK_LIBS`：**
+
+| 库 | 子命令 | 探针 |
+|---|---|---|
+| pymupdf | pdf_probe 兜底、lo 光栅化 | `python -c "import pymupdf; print('OK')"` |
+| pypdf | `pdf`（默认引擎） | `python -c "import pypdf"` |
+| pdfplumber | 表格抽取 | `python -c "import pdfplumber"` |
+| pdf2docx | `pdf2docx` | `python -c "import pdf2docx"` |
+| reportlab | 生成 PDF | `python -c "import reportlab"` |
+| rapidocr（旧名 rapidocr-onnxruntime 亦可） | `ocr` | `python -c "import rapidocr"` |
+| docxtpl | 模板循环渲染（可选） | `python -c "import docxtpl"` |
+
+- **两套解释器＝两份依赖**：PATH 上的 python 与宿主捆绑的 python 常被交替使用（手敲走 PATH、启动器优先捆绑），只装一边就会出现「同一个技能两台行为不一样」。两边都按本表装齐，或用 `DOC_WORK_PYTHON` 钉死一套。
+- **`pip install -r requirements.txt` 装完必须能 import 到脚本用的名字**：包名与 import 名不总是一回事（`python-docx`→`docx`、`rapidocr` 旧名是 `rapidocr-onnxruntime`）。本仓库用 `skill_lint.py` 第 8 条把两者对起来，改依赖就跑 `python scripts/skill_lint.py`。
+- **写环境变量别用 `setx`**：值里的反斜杠成串丢失（实测过）。改用正斜杠路径 + `[Environment]::SetEnvironmentVariable('DOC_WORK_KIT_CLI','D:/path/lib/cli.js','User')`，重启宿主生效；临时验证用 `$env:DOC_WORK_KIT_CLI='...'`。
+- **镜像整仓取源要逐文件校验**：直连被阻断时拉镜像 zip（README「取源」），再拿 jsDelivr 的文件清单比**文件数与字节数**，缺/差/多三项为空才算拿到完整仓库——镜像下载最怕缺文件不报错。
+- **`ModuleNotFoundError` 先怀疑路径没加，不是「没装」**：PDF 扩展可装在解释器 site-packages，也可放独立目录用 `DOC_WORK_LIBS=<目录>` 指过来（多解释器/无法联网时最省事）。探针：`python -c "import sys; print(sys.path)"` 看目标目录在不在里面。
+- 缺库时相关子命令**退 3 并打印安装指引**，不会静默跳过。
+- **import 名**：PyMuPDF 用 `pymupdf`（`fitz` 是旧别名，会打 FutureWarning）。
+- `requirements.txt` 片段可直接抄：
+  ```text
+  python-docx>=1.1
+  openpyxl>=3.1
+  python-pptx>=1.0
+  lxml
+  Pillow
+  # PDF 扩展（按需）
+  pymupdf
+  pypdf
+  pdfplumber
+  pdf2docx
+  reportlab
+  rapidocr
+  ```
+- 整包离线装到独立目录（无网/多机复用）：`python -m pip install --target <libs目录> pymupdf pypdf pdfplumber pdf2docx reportlab docxtpl`，然后 `DOC_WORK_LIBS=<libs目录>`。**换解释器或升级 Python 后要重装一次**——C 扩展跟版本走，漂移会导致 import 失败。
+- Kit 找不到时：`doctor` 的 `KIT = missing` 只代表没探到。DSH 桌面端自带 Kit，装在非系统盘时从环境变量根探不到（v0.1.1 起补了多盘探测），仍缺就手工指路：`DOC_WORK_KIT_CLI=<DSH安装目录>/resources/app.asar.unpacked/dsh/node_modules/@deepseek-ai/libreoffice-kit/lib/cli.js`（正斜杠，别用 setx）。
+- 一条命令体检：`python scripts/docwk.py doctor` 的 `PDFLIBS` 行列出本机认到的库，`none` 即 `pdf` / `ocr` / `pdf2docx` 会退 3。
+
+## 网络（装库/取原文前先看一眼）
+- 装库前先估网络：pypi 官方源在部分网络反复断流（0.x MB/分钟、resume 后仍停滞）。装前估耗时、设超时，停滞即止损，别把任务挂在下载上；可换就近镜像（如清华 `-i https://pypi.tuna.tsinghua.edu.cn/simple`，60MB 量级约 2 分钟，示例值按你的网络实测为准）。
+- 取 GitHub 原文若遇 `raw.githubusercontent.com` 解析不通（curl exit 6）、`github.com` 页面超时，走 jsdelivr 镜像：`https://cdn.jsdelivr.net/gh/<owner>/<repo>@<branch>/<path>`；整仓则走 `https://gh-proxy.com/https://github.com/<owner>/<repo>/archive/refs/heads/main.zip`（取完按上一条逐文件校验）。
+- **一个镜像不通不代表没网**：实测有网络下清华 `pypi.tuna` 返回 `from versions: none`（等于查不到包），换阿里云 `mirrors.aliyun.com/pypi/simple` 立刻正常。装库失败先换源再怀疑包名，别对同一个镜像反复重试。
+- 大批量库安装出现在任务现场＝规划失误：提前把依赖矩阵②整包装进 `DOC_WORK_LIBS` 目录（配方见上），大下载不再出现在任务现场。
+
+## PPT 工具链（选择，不是必装）
+- **必用**：python-pptx（读写结构）；判溢出/越界走 PowerPoint COM（仅 Windows）；渲图走通道②③（pptx→pdf→png）。
+- **可选**：pptx-automizer（Node 库，克隆模板样页、替换文本/表/图/图表）——需自备 Node 并自行安装（见 README 依赖矩阵），不用它也能靠 python-pptx ＋ COM 完成全部任务。借用前先看它自带的 AI 用法说明（如 `AI-INSTRUCTOR.md`），比转述准。
+- **不要装**：`pptx-template`（PyPI，钉死旧版 python-pptx、老 pandas，与 1.x 直接冲突）；Marp/Slidev（产物是 HTML/PDF，不是原生 pptx）。
+
+## 字体自查（影响版式与 PPT 行高）
+- **怎么查本机有什么字体（Windows，注册表探针）**：
+  ```powershell
+  @('HKLM:','HKCU:') | ForEach-Object { $k = $_ + '\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts'
+    (Get-ItemProperty $k -EA SilentlyContinue).PSObject.Properties |
+      Where-Object { $_.Name -notmatch '^PS' } | ForEach-Object { $_.Name } } | Sort-Object -Unique
+  # 坑：注册表里中文字体存的是**英文族名**（SimSun、SimHei…），用中文名 grep 会得到「全部缺失」的假结论。
+  # 坑：别写成 'Registry::HKEY_' + $_ —— 会拼出 HKEY_HKLM / HKEY_HKCU，键不存在、Get-ItemProperty 静默返回空，于是永远「无输出」（假阴性）。
+  # 非 Windows 用现成命令：Linux `fc-list :lang=zh family`；macOS `system_profiler SPFontsDataType | grep -i -A1 'family'`。
+  ```
+- **常见基线**：Windows 一般自带 SimSun（宋体）/ NSimSun / SimHei（黑体）/ FangSong（仿宋）/ KaiTi（楷体）/ Microsoft YaHei（雅黑）/ DengXian（等线）＋ Times New Roman / Consolas；中文扩展包（华文系列等）是否齐全因机器而异，以上面探针为准。
+- **学校/机关模板常点名 `仿宋_GB2312`、`楷体_GB2312`，现代系统多半没有**：缺时渲染会按替代字体走（宽度/行高有差）。**缺不缺都改流程**：模板写该族名而本机没有 → 按替代字体出图，并在交付说明写清「模板要求 X，本机以 Y 渲染」，不当缺陷报、别把预览差当 bug。
+- **用户级装字体（免管理员）**：把 `.ttf/.ttc` 拷进 `%LOCALAPPDATA%\Microsoft\Windows\Fonts` → 在 HKCU 的 `Software\Microsoft\Windows NT\CurrentVersion\Fonts` 加一条 `"族名 (TrueType)" = 文件名` → **重启 Word**（列表没出现就注销一次；`Restart-Service FontCache` 需提权）。能不能用，以探针输出＋Word 字体下拉实测为准。
+- **字体文件不在盘上时，任何工具都装不出来**：得先由用户提供字体文件（旧 Office/Win 机器或模板包自带），再按上面配方装。别承诺「自动补齐字体」。
+- **GB2312 字符集局限**：只覆盖 6763 个常用汉字，没有扩展区（生僻字、部分人名地名、繁体异体）。正文别整体切到 GB2312 族，只在模板硬写该族名的地方用；正文继续用 SimSun/FangSong 这类带扩展区的字族。
+- 换机器后**清单不会跟着走**：本机有什么字体是探针出来的，不是文档里抄的；结论若与本文不同，以探针为准。
+
+## 路径与进程
+- 含中日韩的路径喂**外部工具**前先 ASCII 化：复制到纯 ASCII 工作目录再跑，或用 `runpy.run_path` 的 ASCII launcher。脚本落盘仍写在工作区原位，副本只用于执行。**例外：LibreOffice Kit 实测直吃中文路径**（见上）。
+- `workdir` 参数指向尚不存在的目录会报 `spawn … ENOENT`（看着像解释器没了，其实是 cwd 不存在）。先建目录再传 workdir。
+- 外层包装已接管 stdout 时别再包一层：`ValueError: I/O operation on closed file`。报告写文件，不 print。
+- 任务中间产物别写死目录名：落到 `<任务目录>`（可设 `DOC_WORK_TMP` 统一指过去），交付后清理。
+- python-docx 写不了 .doc（那是二进制格式）；要 .doc 只能走 Word COM `SaveAs2`。
+- 宿主文件沙箱通常限制在工作区之内，越界写会报 `EPERM`。要纯 ASCII 路径就在**工作区内**建 ASCII 子目录，别往盘根写。
+- 子进程打中文、父进程按 utf-8 硬解可能抛 `UnicodeDecodeError`（Windows 控制台默认 GBK）。拿 bytes 自己试 utf-8 再退 gbk，并给子进程塞 `PYTHONIOENCODING=utf-8`。
+
+## OOXML 两条硬规则
+- `w:pPr` 子元素有定序：`w:spacing` 必须在 `w:ind` / `w:jc` / `w:outlineLvl` 之前，乱序 Word 打开会异常或不生效。
+- 标题段必须带 `w:outlineLvl`，否则 Word 里更新目录域得到空目录、导出的 PDF 没有书签。
+- python-docx 的高层属性读不了新版 Word 写的字面量（`jc="start"` 会抛 `WD_PARAGRAPH_ALIGNMENT has no XML mapping`）。核验一律读原始 XML 属性，不读高级属性。
+
+## 库能力边界（别凭印象，用前先跑一次自证）
+- **PDF 作为输入**：装了 `pypdf` / `pdfplumber` / `pymupdf` / `reportlab` 后可做：逐页抽文本、内嵌图抽取（`page.images`）、元数据、合并（1+1=2 页）、拆分（单页抽出）、旋转（回读 `/Rotate=90`）。`pdf_probe.py` 里 pypdf 读不动（坏 xref/非标导出件）会自动降级 pymupdf 重跑并打 `ENGINE=fitz(fallback)`。**做不到**：表单填充、加密/解密。OCR 走 `docwk.py ocr`（rapidocr 离线可用，模型随包零下载）。
+- **pdf2docx**：保版式转 docx 的量级参考约 1 页/秒（示例值，按你的机器实测为准）；版式复刻判据见 `formats/pdf.md`「执行 B」。现成的两条替代路不变：① Word COM 重排取正文/表格（慢，且版式≠原件）；② 渲图/解书签 → 通道②③ render ＋ `toc_from_pdf.py`。
+- **OCR（首选 rapidocr）**：`docwk.py ocr 扫描件.pdf -o 目录`——量级参考约 10s/页（含初始化，示例值）；中文打印体行级可与页图肉眼对账；**保证范围＝文本级**（行序是检出序，拼版跨栏混排），版面重建/手写/印章不在内。备选：`tesseract` 常在 PATH 之外；Windows 自带 OCR 引擎可用——`powershell.exe`（5.1）加载 `[Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType=WindowsRuntime]` 成功，可识别语言看 `AvailableRecognizerLanguages`；**pwsh 7 直接加载该 WinRT 类型会失败，必须走 5.1**。
+- **docx 批注可写**：python-docx 1.2+ 有 `doc.comments.add_comment(runs, text, author, initials)`，锚的是 **Run 或 Run 序列，不是 Paragraph**（拿 Paragraph 试会 `TypeError: 'Paragraph' object is not subscriptable`）。
+- **docx 不能新建图表**：`Document.add_chart` 不存在；xlsx 侧 `openpyxl.chart.BarChart`、pptx 侧 `add_chart` 可用。Word 里要图表只能贴图片。
+- **修订痕迹（`w:ins`/`w:del`）库无 API**：只能读原始 XML；写入要手写标记，Word 打开有风险，默认不做。
+- **加密 Office 文件**：python-docx / openpyxl / python-pptx 都不收密码；要开只能走 Word/Excel COM 的 `Open(PasswordDocument:=…)`（**未验证过的机器别写成已验证**，先拿一个自加密样本试）。
+- 本机实测与本文冲突时，以**你自己跑出来的探针输出**为准，并把差异记进任务档案。

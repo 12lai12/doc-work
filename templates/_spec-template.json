@@ -1,0 +1,79 @@
+{
+ "_说明": "规格表骨架。键名与 collect_spec.py 的输出逐键一致：audit_docx.py 按同名路径取数，缺键就等于那条断言空跑，所以不要删键。模板没有的项填 null，并在 dossier 的『待确认/未定』栏写明取了什么值。",
+ "_空表陷阱": "全 null 的空白骨架跑 audit_docx.py 一定会 FAIL=0（没有期望值可比，只剩测量）——别把它当成『核验通过』，那时看的是末尾覆盖行里各项有没有数字，而不是 FAIL 数。",
+ "_两层": "版式层 = body/heading/caption/toc/sect/page_field_parts/sections/outline_missing/ppr_order_bad；断言层 = counts/figures/cover/unrecognized/samples（内容数只做断言基准，不当版式规格用）。",
+ "body": {
+  "count": null,
+  "code_paras": null,
+  "size": null,
+  "ea": null,
+  "line": null,
+  "lineRule": null,
+  "firstLineChars": null
+ },
+ "heading": {
+  "l1": {
+   "count": null,
+   "size": null,
+   "ea": null,
+   "bold": null
+  },
+  "l2": {
+   "count": null,
+   "size": null,
+   "ea": null,
+   "bold": null
+  }
+ },
+ "caption": {
+  "count": null,
+  "size": null,
+  "jc": null
+ },
+ "toc": {
+  "entries": null,
+  "size": null,
+  "leader": null,
+  "line": null,
+  "tab_pos": null
+ },
+ "sect": [
+  {
+   "pgnum_start": null
+  }
+ ],
+ "page_field_parts": [],
+ "sections": null,
+ "outline_missing": [],
+ "ppr_order_bad": [],
+ "counts": {
+  "hanzi_body": null,
+  "hanzi_all": null,
+  "mixed_paren": null,
+  "double_punct": null
+ },
+ "figures": {
+  "captions": [],
+  "cited": [],
+  "uncited": [],
+  "appendix_figures": null,
+  "_注": "图A.x 属附录图，只计数、不要求逐张被正文引用；uncited 只统计正文图。"
+ },
+ "cover": {
+  "detected": null,
+  "fields_missing": [],
+  "line_style": null,
+  "_注": "line_style 只许 border / underline / none（verify_format.py 按此判定），空格下划线一律不算实现。"
+ },
+ "unrecognized": {
+  "count": null,
+  "caption_like": [],
+  "textboxes": []
+ },
+ "samples": {
+  "mixed_paren": [],
+  "double_punct": [],
+  "outline_missing": []
+ },
+ "_量法": "python scripts/docwk.py spec 模板.docx -o <任务档案目录>/spec.json（等价单脚本 python scripts/collect_spec.py 模板.docx -o spec.json）；.doc 先转 docx 再量（soffice --headless --convert-to docx，或 Kit convert；soffice 路径见 DOC_WORK_SOFFICE）；多个成品对比用 python scripts/audit_docx.py spec.json 初稿.docx 定稿.docx；Windows 上 python 不在 PATH 就换 pwsh -File scripts/docwk.ps1 <子命令> …。"
+}

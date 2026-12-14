@@ -1,0 +1,16 @@
+* text=auto eol=lf
+
+# 脚本与文档
+*.py   text eol=lf
+*.ps1  text eol=lf
+*.md   text eol=lf
+*.json text eol=lf
+*.txt  text eol=lf
+
+# 合成样本是二进制，别被换行转换毁掉
+fixtures/*.docx binary
+fixtures/*.pptx binary
+fixtures/*.xlsx binary
+fixtures/*.pdf binary
+*.png binary
+*.jpg binary

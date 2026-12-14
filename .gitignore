@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# 运行产物
+_tmp/
+tmp/
+out/
+*.log
+.DS_Store
+
+# 编辑器
+.vscode/
+.idea/

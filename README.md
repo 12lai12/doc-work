@@ -1,0 +1,218 @@
+# doc-work · 办公文档作业技能
+
+> A production-shaped **Agent Skill** for getting real work done with `.docx` / `.pptx` / `.xlsx` / `.pdf` — templates, formatting, bulk edits, and honest verification.
+> 面向 AI agent 的办公文档作业技能：套模板排版、批量改稿、格式核验、转换交付，附带一套「不许假绿」的自证脚本。
+
+它不是「怎么用 python-docx」的教程，而是**把文档作业做成可复核的流水线**：
+定标 → 备料 → 执行 → 收口，每段有对应的探测脚本与判据，产物必须能自证「我扫到了什么、我认不出什么、PASS 还是 FAIL」。
+
+## In short (English)
+
+**doc-work** is an [Agent Skill](https://docs.claude.com/en/docs/agents-and-tools/agent-skills/overview) for doing real document work with `.docx` / `.pptx` / `.xlsx` / `.pdf`: filling templates, reformatting, bulk edits, conversion, and — the part most tooling skips — **verifying the deliverable actually came out right**.
+
+The failure mode it targets is the *silent false green*: every check passes and the file is still wrong (TOC page numbers off by one, a renderer that "succeeded" but produced fewer images than pages, OOXML child-element order that Word reinterprets, stale Excel formula caches, a scanned PDF converted into an empty shell). Those are turned into executable assertions in `scripts/`, not reminders in prose.
+
+```bash
+pip install -r requirements.txt
+python scripts/docwk.py doctor     # which render/convert channel this machine has
+python scripts/docwk.py selftest   # proves the assertions actually bite
+python scripts/docwk.py regress --full
+```
+
+Drop the repo into your agent's skills directory (the repo root **is** the skill root: `SKILL.md` + `references/` + `templates/` + `scripts/`). Rendering/verification channels degrade automatically: Microsoft Office COM (Windows) → LibreOffice Kit → system LibreOffice + PyMuPDF rasterization; the active channel is always printed as `CHANNEL=` so degraded output is never silently treated as authoritative. Page counts and layout verdicts only trust Word.
+
+Notes: skill prose is Chinese (the trigger phrases, pitfall names and verdict labels are what the assertions grep for), scripts require Python 3.10+, and `regress` SKIPs cells whose capability is missing instead of failing — see [CONTRIBUTING.md](CONTRIBUTING.md). MIT licensed.
+
+---
+
+## 为什么需要它
+
+办公文档最容易出的不是报错，而是**静默假绿**：所有检查都过了，交付件仍是错的。
+常见形态（每条在 `references/pitfalls.md` 里都有对应探针）：
+
+- 目录页码回填用了转换器的页数，和 Word 实际分页差 1 页，看起来一切正常；
+- 渲染脚本「成功」退出，但只出了 2 张图，要的是 3 页；
+- 手写 OOXML 的子元素顺序不合规，声明层全绿，Word 打开后线宽/加粗莫名丢失；
+- Excel 公式缓存是旧值，读出来是对的，用户打开一重算就崩；
+- 扫描件 PDF 被当成文本层文档硬转，得到一个空壳 docx。
+
+本技能把这些变成**脚本里的断言**，而不是文档里的叮嘱。
+
+## 30 秒上手
+
+```bash
+git clone <你的仓库地址> doc-work   # 直连不通见下方「取源」
+cd doc-work
+pip install -r requirements.txt          # 只装读写三件套；装不上先换镜像源（见 references/environment.md）
+python scripts/docwk.py doctor           # 打印这台机器能用哪条渲染/转换通道
+python scripts/docwk.py selftest         # 不碰任何真实文件，验证断言真的会咬人
+```
+
+`doctor` 的输出就是你后续所有判断的前提——它当场告诉你这轮走 Word 还是降级通道：
+
+```
+WORD_COM = ok 16.0
+KIT      = missing（DSH 自带；非 DSH 环境可忽略）
+SOFFICE  = missing（装 LibreOffice 即有通用渲染/导出通道）
+PYLIBS   = 用解释器 site-packages
+PDFLIBS  = pymupdf, pdf2docx, pypdf, rapidocr
+建议通道 = Word（版式/页码以它为准）
+```
+
+给 agent 用：把整个目录放到宿主的 skills 目录下（见[安装](#安装)），让它自己读 `SKILL.md`。
+
+## 安装
+
+仓库根就是 skill 根——`SKILL.md` 加它引用的 `references/`、`templates/`、`scripts/` 是一个整体，别拆开。
+
+| 宿主 | 怎么装 |
+|---|---|
+| Claude Code 等支持 Agent Skills 的宿主 | 把仓库放到技能目录（如 `~/.claude/skills/doc-work/`），保留目录名 |
+| DeepSeek Harness | 整仓放到 `~/.dsh/skills/doc-work/`（目录包形式：免改配置、免重启，宿主 watcher 当场生效）；或把仓库路径写进 `customSkillDirs`（需改配置并重启才可见） |
+| 其它 agent / 纯人工 | 把 `SKILL.md` 当 README 的路由表用，脚本可独立调用 |
+
+Windows 上若 `python` 不在 PATH（直接敲会弹 Microsoft Store），用启动器：
+
+```powershell
+pwsh -File scripts/docwk.ps1 doctor     # 没装 pwsh 7 就换 powershell：脚本一律 UTF-8 + BOM，5.1 也能读
+```
+
+**取源（直连不通时）**：整仓走镜像 zip，落地后必须逐文件校验数量与字节数——镜像最怕缺文件而不报错：
+
+```powershell
+Invoke-WebRequest https://gh-proxy.com/https://github.com/<owner>/doc-work/archive/refs/heads/main.zip -OutFile main.zip
+Expand-Archive main.zip -DestinationPath .
+# 权威清单：https://data.jsdelivr.com/v1/packages/gh/<owner>/doc-work@main 比对文件数与字节数，缺/差/多三项为空再继续
+```
+
+## 目录结构
+
+```
+doc-work/
+├── SKILL.md              技能本体：边界、资源路由表、四段三相、铁律、脚本索引
+├── references/           按阶段加载的经验文档（不整篇读，按路由表查）
+│   ├── environment.md    定标段：环境自查、通道矩阵、依赖矩阵
+│   ├── cheatsheet.md     执行段：按格式查可用代码写法
+│   ├── verify.md         收口段：断言清单与判据
+│   ├── pitfalls.md       事后查：静默假绿与禁区，每条带探针
+│   ├── spec-sheet.md     规格表怎么量
+│   ├── dossier.md        任务档案该记什么
+│   └── formats/          word / pptx / xlsx / pdf 四份格式附件
+├── templates/            套模板开工用的规格与内容包骨架
+├── scripts/              总入口 docwk.py ＋ 探针脚本（清单见 SKILL.md 脚本索引）
+├── fixtures/             名册回归用的合成样本（全部合成，无真实信息）
+└── tools/                样本生成器等维护用脚本
+```
+
+## 依赖矩阵
+
+| 能力 | 必需性 | 说明 |
+|---|---|---|
+| Python 3.10+ | **必需** | 所有脚本；同机有多套解释器（PATH 一套、宿主捆绑一套）时两边都要装齐，或用 `DOC_WORK_PYTHON` 固定一套 |
+| python-docx / openpyxl / python-pptx / lxml / Pillow | **必需** | 读写 Office 三件套（`requirements.txt` 已列） |
+| Microsoft Word / Excel / PowerPoint（仅 Windows） | 强烈推荐 | 版式真值通道：页数、分页、溢出量测、导出。**页码只能以 Word 为准** |
+| LibreOffice（`soffice`） | 推荐 | 无 Word 时的通用通道：转 PDF、导出、渲染 |
+| PyMuPDF（渲图兜底） | 推荐 | Word 只导出 PDF，**PDF→PNG 这一步**需要 Kit 或 PyMuPDF 任一；只有 Word 的机器靠 PyMuPDF 也能出图 |
+| PyMuPDF（`pymupdf`） | PDF 任务需要 | PDF 探测兜底引擎、扫描件渲染、降级通道光栅化 |
+| pdf2docx | PDF 保格式改内容需要 | 「先转 docx 再改」路线依赖它 |
+| pypdf / pdfplumber | 可选 | 常规 PDF 读取与表格抽取 |
+| rapidocr（旧包名 rapidocr-onnxruntime 也兼容） | 扫描件 OCR 需要 | 只承诺文本级抽取，版面重建/手写/印章属超范围；两个包名 import 路径不同，脚本会自动回退 |
+| reportlab / docxtpl | 可选 | 生成 PDF / 模板填充 |
+| DSH LibreOffice Kit | 可选 | DSH 桌面端自带；非 DSH 环境忽略该行 |
+| Node + pptx-automizer | 可选 | 克隆模板样页；没有它也能靠 python-pptx + COM 完成 |
+
+三个「不用装」的提醒：
+
+- **没有 pandoc 也很正常**，本技能不依赖它，抽文本走 python-docx / pdf_probe / openpyxl；
+- 缺库的报错常常是**路径没加**而不是没装——先 `python -c "import pymupdf"` 确认；
+- 别装 `pptx-template`（钉死旧版 python-pptx，会与 1.x 冲突）。
+
+## 环境变量
+
+全部可选，不设也能跑（脚本会自己找）：
+
+| 变量 | 作用 |
+|---|---|
+| `DOC_WORK_PYTHON` | 启动器用的解释器路径 |
+| `DOC_WORK_LIBS` | 存放 pymupdf/pdf2docx/rapidocr 等扩展库的目录 |
+| `DOC_WORK_SOFFICE` | LibreOffice 主程序路径 |
+| `DOC_WORK_KIT_CLI` | DSH LibreOffice Kit 的 `cli.js` 路径 |
+| `DOC_WORK_NODE` | 跑 Kit 用的 node |
+| `DOC_WORK_FIXTURES` / `DOC_WORK_TMP` | 名册样本目录 / 中间产物目录 |
+
+## 总入口：`docwk.py`
+
+路由表让 agent 自己拼脚本顺序与参数，历史上最常见的浪费是参数顺序错、JSON 中转、以及「渲染通了但没出图还以为成了」。
+所以顺序、参数、退出码、通道降级全部固化在一个入口里：
+
+| 子命令 | 干什么 |
+|---|---|
+| `doctor` | 开局先测这台机器能用哪条通道 |
+| `quick IN.pdf OUT.docx` / `quick IN.docx` | 轻档一键：判型→转换/探型→抽验，3 行收口 |
+| `spec IN.docx -o spec.json` | 量规格（含版心宽、表宽溢出、缩进异常、未识别计数） |
+| `check IN.docx [--expect spec.json]` | 一条命令打完全部不变式 |
+| `render IN.docx --out 目录 --pages 1,2` | Word 优先，不可用自动降级并打印 `CHANNEL=` |
+| `fill IN.docx PACKS.json OUT.docx --packs --dry-run` | 按变更包逐段替换（先 dry-run） |
+| `normalize IN.docx [--fix]` | 查/修 OOXML 子元素定序 |
+| `toc-from-pdf X.pdf pages.json` / `toc-patch 草稿.docx pages.json 成品.docx` | 目录页码取与回填 |
+| `pdf` / `pdf-render` / `ocr` / `pdf2docx` / `images` | PDF 三件套探测 / 出整页图（断言图数＝页数）/ 扫描件 OCR / 保格式改内容第一步 / 抽图与图注对照 |
+| `pptx-spec` / `pptx-fill` / `pptx-check` / `pptx-render` | PPT 盘版式 → 按版式填 → 断言（溢出用 COM 量，不渲图）→ 只渲被点名页 |
+| `xlsx-spec` / `xlsx-check` / `xlsx-recalc` | Excel 盘表 → 断言 → 用 COM 真重算一遍另存 |
+| `selftest` / `lint` / `regress` | 自检断言会咬人 / 技能自身守门 / 名册回归 |
+
+每个子命令都支持 `--help`。
+
+**退出码约定**（全仓统一，agent 靠它决策，不靠读日志猜）：
+
+| 码 | 含义 |
+|---|---|
+| 0 | 通过 |
+| 1 | 断言失败（有 FAIL） |
+| 2 | 用法或输入错误 |
+| 3 | 渲染没出够图 / 缺库 |
+| 4 | COM 与降级通道都不可用 |
+| 5 | 判型为扫描件，超出轻档范围 |
+
+## 核心约定
+
+- **自证契约**：每个探测/核验脚本必须打印「扫到了什么（计数）／认不出的（unrecognized）／PASS 或 FAIL」，
+  未识别非 0 或 FAIL 就退出非 0；渲染类脚本必须断言**图数 = 要的页数**。
+- **声明层全绿 ≠ 对**：凡结论涉及线、缩进、表宽、折行、打印效果，必须有一条渲图或结构数值判据兜底。
+- **只走副本**：原件只读，改前备份，交付用新名。
+- **不许代填**：封面日期、签名等事实性空缺留空，列成待填清单交回用户。
+- **既有文件的惯例压倒本技能**：编辑模板先摸清它自己的约定，照它来。
+
+详见 `SKILL.md`（§3 自证契约、§6 铁律）。
+
+
+## 测试
+
+```bash
+python scripts/docwk.py selftest              # 合成样本，验证断言真会咬人
+python scripts/docwk.py regress --full        # 名册回归：历史翻车样本 × 判据矩阵
+python tools/make_fixtures.py                 # 重新生成 fixtures/ 里的合成样本
+```
+
+`regress` 允许 SKIP：某格依赖 Word COM 或某个库，本机没有就跳过并说明原因，不判红——
+换台机器跑出名册不该满屏假红。加 `--strict` 可把 SKIP 也算失败（CI 用）。
+
+## 已知边界与诚实声明
+
+- **版式真值最可靠的通道是 Microsoft Word（仅 Windows）**。macOS/Linux 走 LibreOffice 时，
+  分页、线宽、行高与 Word 有差异；本技能要求把「用了降级通道」写进交付说明，但差异本身无法消除。
+- LibreOffice 直渲 `.docx` **不作为版式判据**（会给无边框表格补灰线、丢细线）；
+  正确顺序是 Word 导出 PDF，再把 PDF 光栅化。
+- 扫描件 OCR 只承诺**文本级**抽取（读内容、检索、关键词对账），行序是引擎检出序而非版面序；
+  版面重建、手写、印章、PDF 表单填充、加密 PDF 属超范围，脚本会直判退 5 而不是硬试。
+- `regress` 名册与文档中的数值判据在 Windows + Microsoft Office 环境下开发验证；
+  非 Windows 环境下依赖 LibreOffice 的格子请视其为「待你验证」，跑不通欢迎开 issue 附输出。
+- 技能文档正文为中文（触发判据、坑名、判据用语在长期实践中已固化），脚本输出亦为中文标签 + 结构化字段。
+
+## 贡献
+
+新经验怎么进这个仓库，有一套准入判据（四条全满足才收，默认动作是不写）；
+改脚本必须附名册输出。见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+
+## 许可
+
+[MIT](LICENSE)。

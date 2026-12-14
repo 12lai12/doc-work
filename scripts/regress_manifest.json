@@ -1,0 +1,285 @@
+{
+ "_说明": "doc-work 名册回归：一格=一个域+它翻过的车。改 doc-work 任何文件必须附 regress --full 输出；日常文档任务不跑。加格规则：优先边界样本（有特殊形态的文件），判据用 contains 不用像素金标（免疫 Word 升级/时间戳漂移）。",
+ "cells": [
+  {
+   "id": "assertions-bite",
+   "tier": "quick",
+   "origin": "技能自证契约 §3",
+   "desc": "合成样本上断言真的会咬人",
+   "steps": [
+    {
+     "cmd": "selftest",
+     "exit": 0,
+     "contains": [
+      "SELFTEST FAIL 0"
+     ],
+     "not": [
+      "Traceback"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "form-baseline",
+   "tier": "quick",
+   "requires": {
+    "caps": [
+     "python_docx"
+    ]
+   },
+   "origin": "表单类原件：没动过的表格表单，check 也误红、render 连带退 1——前 60 段出现「标签：」形态就被判封面填空线红",
+   "desc": "表单类 check 不误红且 WARN 在场",
+   "steps": [
+    {
+     "cmd": [
+      "check",
+      "{FIX}/form-baseline.docx"
+     ],
+     "exit": 0,
+     "contains": [
+      "FAIL 合计 0",
+      "WARN 封面填空线未实现"
+     ],
+     "not": [
+      "Traceback",
+      "FAIL 封面填空线"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "pdf-broken-xref",
+   "tier": "quick",
+   "requires": {
+    "caps": [
+     "pymupdf"
+    ]
+   },
+   "origin": "非标导出件坏 xref：pypdf 抛裸栈，读的人顺着栈去找「文件损坏」，其实 pymupdf 打得开——判据治「没降级」与「没判出扫描件」",
+   "desc": "坏 xref 自动降级 fitz 并判出扫描件",
+   "steps": [
+    {
+     "cmd": [
+      "pdf",
+      "{FIX}/pdf-broken-xref.pdf",
+      "-o",
+      "{TMP}/pdf"
+     ],
+     "exit": 0,
+     "contains": [
+      "ENGINE=fitz(fallback)",
+      "PAGES=2",
+      "TEXT_EMPTY_OR_ERR=2"
+     ],
+     "not": [
+      "Traceback",
+      "都读不动"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "fast-convert",
+   "tier": "quick",
+   "requires": {
+    "caps": [
+     "pdf2docx"
+    ]
+   },
+   "origin": "有文本层的 PDF 实测秒级转出可用 docx；判据治「库缺位 / 引擎崩 / 产物是空壳」",
+   "desc": "文本层 PDF 秒级转出可用 docx",
+   "steps": [
+    {
+     "cmd": [
+      "pdf2docx",
+      "{FIX}/resume.pdf",
+      "{TMP}/resume.docx"
+     ],
+     "exit": 0,
+     "min_kb": "{TMP}/resume.docx=10",
+     "contains": [
+      "PDF2DOCX ok"
+     ],
+     "not": [
+      "Traceback",
+      "缺 pdf2docx"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "quick-convert",
+   "tier": "quick",
+   "requires": {
+    "caps": [
+     "pymupdf",
+     "pdf2docx",
+     "python_docx"
+    ]
+   },
+   "origin": "秒转一键：判型→转换→定序自修→抽验；判据治「引擎缺位 / 裸崩 / 抽验没结论」",
+   "desc": "quick 一键把文本层 PDF 转成可用 docx",
+   "steps": [
+    {
+     "cmd": [
+      "quick",
+      "{FIX}/resume.pdf",
+      "{TMP}/q.docx"
+     ],
+     "exit": 0,
+     "contains": [
+      "QUICK ok",
+      "产物抽验: FAIL="
+     ],
+     "not": [
+      "Traceback",
+      "缺 pymupdf",
+      "未出结论"
+     ],
+     "min_kb": "{TMP}/q.docx=10"
+    }
+   ]
+  },
+  {
+   "id": "ocr-golden",
+   "tier": "quick",
+   "requires": {
+    "caps": [
+     "rapidocr",
+     "pymupdf"
+    ]
+   },
+   "origin": "扫描件实测能出文本（逐页 10s 级、行内容与页图肉眼对得上）——判据治「扫描件一律当超范围拒掉」与「OCR 假成功」",
+   "desc": "OCR 对扫描件抽文本并给出 PASS 结论",
+   "steps": [
+    {
+     "cmd": [
+      "ocr",
+      "{FIX}/pdf-broken-xref.pdf",
+      "-o",
+      "{TMP}/ocr",
+      "--pages",
+      "1"
+     ],
+     "exit": 0,
+     "contains": [
+      "OCR PAGES=1",
+      "PASS"
+     ],
+     "not": [
+      "Traceback",
+      "FAIL:"
+     ],
+     "file_contains": "{TMP}/ocr/p01.txt::示例扫描件"
+    }
+   ]
+  },
+  {
+   "id": "quick-scanned",
+   "tier": "quick",
+   "requires": {
+    "caps": [
+     "pymupdf"
+    ]
+   },
+   "origin": "扫描件硬转只出空壳、当年空转 40 分钟——判据治「quick 不判型就转」与「判了还把空壳落盘」",
+   "desc": "quick 对无文本层直判扫描件并拒绝产出",
+   "steps": [
+    {
+     "cmd": [
+      "quick",
+      "{FIX}/pdf-broken-xref.pdf",
+      "{TMP}/q2.docx"
+     ],
+     "exit": 5,
+     "contains": [
+      "QUICK SCANNED",
+      "报用户"
+     ],
+     "not": [
+      "Traceback",
+      "PDF2DOCX ok"
+     ],
+     "no_file": "{TMP}/q2.docx"
+    }
+   ]
+  },
+  {
+   "id": "thesis-e2e",
+   "tier": "full",
+   "requires": {
+    "caps": [
+      "word",
+      "kit|pymupdf",
+      "python_docx"
+    ]
+   },
+   "origin": "整册线：目录别名瞎猜、混合宽表崩、越页谎报降级——四连判据治「check 误红 / Word 别名参数打不进 / 渲图没图当真成功 / 越页不诚实退 3」",
+   "desc": "整册四连：check绿→measure用别名跑通→render按页出图→越页诚实退3",
+   "steps": [
+    {
+     "cmd": [
+      "check",
+      "{FIX}/sample-report.docx"
+     ],
+     "exit": 0,
+     "contains": [
+      "FAIL 合计 0"
+     ],
+     "not": [
+      "Traceback"
+     ]
+    },
+    {
+     "cmd": [
+      "pwsh",
+      "word_measure",
+      "{FIX}/sample-report.docx"
+     ],
+     "exit": 0,
+     "contains": [
+      "PAGES="
+     ],
+     "not": [
+      "A parameter cannot be found",
+      "无法访问此集合",
+      "ForEach-Object"
+     ]
+    },
+    {
+     "cmd": [
+      "render",
+      "{FIX}/sample-report.docx",
+      "--out",
+      "{TMP}/r1",
+      "--pages",
+      "1"
+     ],
+     "exit": 0,
+     "contains": [
+      "CHANNEL=word",
+      "PNG=1/1"
+     ]
+    },
+    {
+     "cmd": [
+      "render",
+      "{FIX}/sample-report.docx",
+      "--out",
+      "{TMP}/r2",
+      "--pages",
+      "1,2,999"
+     ],
+     "exit": 3,
+     "contains": [
+      "OUT_OF_RANGE=999",
+      "CHANNEL=word（Word 可用但图数不足"
+     ],
+     "not": [
+      "CHANNEL=kit"
+     ]
+    }
+   ]
+  }
+ ]
+}

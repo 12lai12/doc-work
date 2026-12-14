@@ -1,0 +1,15 @@
+# 读写 Office 三件套 + 结构处理
+python-docx>=1.1
+openpyxl>=3.1
+python-pptx>=1.0
+lxml>=5.0
+Pillow>=10.0
+
+# PDF 相关（按需装；也可把已含它们的目录指到 DOC_WORK_LIBS）
+pymupdf>=1.24
+pypdf>=4.0
+pdf2docx>=0.5
+pdfplumber>=0.11
+reportlab>=4.0
+rapidocr>=2.0
+# 旧包名 rapidocr-onnxruntime 也兼容（ocr_doc.py 会试 rapidocr → rapidocr_onnxruntime），但只装旧名时请确认版本>=1.3

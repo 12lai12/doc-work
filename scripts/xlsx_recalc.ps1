@@ -1,0 +1,41 @@
+﻿<#
+.SYNOPSIS
+  用 Excel COM 重算整本工作簿并另存副本——用来判「公式缓存是不是旧值」。
+
+.DESCRIPTION
+  openpyxl 只能读缓存值；缓存旧了照样读到旧数。这里让 Excel 真算一遍再存副本，
+  之后由 xlsx_check.py 对比「原缓存 vs 重算值」。不需要看图、不需要人眼。
+  输出一行 JSON；COM 不可用退 4。
+#>
+param([Parameter(Mandatory=$true)][string]$Path, [Parameter(Mandatory=$true)][string]$Out)
+$ErrorActionPreference = 'Stop'
+
+function Stop-GhostOfficeProcess([string]$name) {
+  # 只收拾没有主窗口的残留实例（脚本崩了留下的僵尸）；有窗口＝你自己正开着文档，绝不代你关
+  $g = @(Get-Process $name -ErrorAction SilentlyContinue | Where-Object { [string]::IsNullOrWhiteSpace($_.MainWindowTitle) })
+  if ($g.Count -gt 0) { Write-Output ("GHOST_CLEAN=" + $name + " x" + $g.Count); $g | Stop-Process -Force -ErrorAction SilentlyContinue }
+}
+
+if (-not (Test-Path -LiteralPath $Path)) { Write-Output '{"error":"not found"}'; exit 2 }
+Stop-GhostOfficeProcess EXCEL
+Start-Sleep -Milliseconds 250
+$app=$null; $wb=$null
+try {
+  $app = New-Object -ComObject Excel.Application
+  $app.Visible = $false
+  $app.DisplayAlerts = $false
+  $wb = $app.Workbooks.Open((Resolve-Path -LiteralPath $Path).Path, 0, $true)
+  $null = $app.CalculateFullRebuild()
+  if (Test-Path -LiteralPath $Out) { Remove-Item -LiteralPath $Out -Force }
+  $wb.SaveAs($Out, 51)   # 51 = xlOpenXMLWorkbook (.xlsx)
+  $wb.Close($false)
+  $app.Quit()
+  Write-Output ('{"ok":true,"out":' + (ConvertTo-Json $Out) + '}')
+} catch {
+  Write-Output ('{"error":' + (ConvertTo-Json $_.Exception.Message) + '}')
+  exit 4
+} finally {
+  if ($wb -ne $null) { try { $wb.Close($false) } catch {} }
+  if ($app -ne $null) { try { $app.Quit() } catch {}; try { [System.Runtime.InteropServices.Marshal]::ReleaseComObject($app) | Out-Null } catch {} }
+  Stop-GhostOfficeProcess EXCEL
+}

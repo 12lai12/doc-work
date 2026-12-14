@@ -1,0 +1,37 @@
+﻿# docwk 启动器：python 不在 PATH 时（Windows 上直接敲 python 可能命中 Microsoft Store 占位）用它。
+# 用法: pwsh -File scripts/docwk.ps1 <子命令> [参数…]
+# 解释器候选: DOC_WORK_PYTHON → PATH 里的 python/python3/py → 宿主捆绑 python（DSH_HOME / USERPROFILE\.dsh）
+$ErrorActionPreference = 'Stop'
+$cands = @()
+if ($env:DOC_WORK_PYTHON) { $cands += $env:DOC_WORK_PYTHON }
+foreach ($n in 'python', 'python3', 'py') {
+  $g = Get-Command $n -ErrorAction SilentlyContinue
+  if ($g) { $cands += $g.Source }
+}
+if ($env:DSH_HOME) { $cands += (Join-Path $env:DSH_HOME 'dsh-runtimes\dsh-primary-runtime\dependencies\python\python.exe') }
+if ($env:USERPROFILE) { $cands += (Join-Path $env:USERPROFILE '.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\python\python.exe') }
+
+# Windows 的 python/python3 常常是 Microsoft Store 的 0 字节占位（App Execution Alias）：
+# 文件存在、Test-Path 为真，一跑就把系统「设置/商店」页面拉起来。所以逐个验活——
+# 必须能用 -c 执行、且版本 >=3.10 才算数。
+$py = $null
+$ver = ''
+$skipped = @()
+foreach ($c in ($cands | Where-Object { $_ -and (Test-Path -LiteralPath $_) })) {
+  $v = ''
+  try {
+    $v = (& $c -c 'import sys;print("%d.%d" % sys.version_info[:2]);sys.exit(0 if sys.version_info >= (3,10) else 3)' 2>$null) | Out-String
+  } catch { $v = '' }
+  if ($LASTEXITCODE -eq 0 -and $v.Trim()) { $py = $c; $ver = $v.Trim(); break }
+  $skipped += ($c + $(if ($v.Trim()) { ' (版本 ' + $v.Trim() + ')' } else { ' (不可执行，可能是商店占位)' }))
+}
+if (-not $py) {
+  Write-Output 'NO_PYTHON: 没找到可用的 Python 3.10+——装一个并加进 PATH，或设 $env:DOC_WORK_PYTHON 指到解释器全路径'
+  if ($skipped.Count) { Write-Output ('跳过的候选: ' + ($skipped -join '; ')) }
+  exit 2
+}
+$env:PYTHONIOENCODING = 'utf-8'
+try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch {}
+Write-Output ('PY=' + $py + ' (' + $ver + ')')
+& $py (Join-Path $PSScriptRoot 'docwk.py') @args
+exit $LASTEXITCODE
