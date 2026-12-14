@@ -6,7 +6,7 @@ PDF 是**产出物与读取源**，不是可编辑模板——通用实现（pyp
 - **只出不改**（Office→PDF 交付）→「执行 C」；
 - **保格式改内容**（模板类：单页信息表、海报、表单）→「执行 B 六步」，**回源文件重建，禁止直接动 PDF**（覆盖文本层重排=伪命题，不做）。
 对象级操作（合并/拆分/旋转）装 pypdf 后可做，见「执行 A」；扫描件文本级抽取走 `python scripts/docwk.py ocr 扫描件.pdf -o <任务目录>`（离线 OCR，判据守在名册 `ocr-golden` 格）。**扫描件只承诺文本级 OCR**：出来的是检出序的行文本，行序≠版面序；**版面重建、手写、印章一律超范围**——开工前报用户并给替代，别默默试错。
-**库从哪来**：PDF 扩展库（pypdf / pdfplumber / reportlab / PyMuPDF / docxtpl / pdf2docx）不在核心依赖里。两条自备路：`python -m pip install pypdf pdfplumber reportlab pymupdf pdf2docx`，或把已含这些库的目录指到 `DOC_WORK_LIBS`（可多个，按系统路径分隔符拆）。缺库时 `docwk.py pdf`／`ocr`／`pdf2docx` **退 3 并打印装法**——那是缺依赖，不是脚本坏了。探针：`python -c "import pypdf, pymupdf; print('ok')"`，或直接看 `docwk.py doctor` 的 `PDFLIBS` 行。
+**库从哪来**：pymupdf 属核心档（v0.1.4 起，`requirements.txt`）；其余 PDF 扩展库（pypdf / pdfplumber / reportlab / docxtpl / pdf2docx）在 `requirements-pdf.txt` 按需档。三条自备路：`python scripts/docwk.py setup`（一键，先探现成库、镜像阿里→清华→PyPI 回退），`python -m pip install pypdf pdfplumber reportlab pdf2docx`，或把已含这些库的目录指到 `DOC_WORK_LIBS`（可多个，按系统路径分隔符拆）。缺库时 `docwk.py pdf`／`ocr`／`pdf2docx` **退 3 并打印装法**——那是缺依赖，不是脚本坏了。探针：`python -c "import pypdf, pymupdf; print('ok')"`，或直接看 `docwk.py doctor` 的 `PDFLIBS` 行。
 
 ## 定标 · 读原件三件套（先量再定路线）
 1. **渲原页图**：`python scripts/docwk.py pdf-render 原件.pdf --out <新建目录> [--pages 1,2] [--dpi 150]`（PDF 输入不走 `docwk.py render`——那是 docx 的通道）。它用 PyMuPDF 光栅化并断言图数＝页数（少一张退 3，不会「渲染成功但没图」）；有 Kit 时也可 `"<node>" "<cli.js>" render --input 原件.pdf --output-dir <新目录> [--pages 1] [--dpi 300]`（`DOC_WORK_KIT_CLI` / `DOC_WORK_NODE`）。`python scripts/docwk.py doctor` 的 `KIT` / `SOFFICE` / `PDFLIBS` 三行当场告诉你走哪条。模板类 PDF **必须先看图再动手**——文本层不含任何版式信息（配色/栏宽/照片位置都只在图里）。

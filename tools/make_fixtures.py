@@ -580,6 +580,42 @@ class Kit:
 
 
 
+def build_formulas(out_dir, path):
+    r"""造「带公式且缓存新鲜」的合成 Excel 样本：openpyxl 写公式形态（无缓存），再经真 Excel 重算存副本——
+    openpyxl 写不出缓存值，伪造会让名册 recalc 两格的「缓存与重算一致」判据失真，所以宁缺勿假：
+    没有 Excel COM 或 pwsh 的机器不出这份文件，名册两格按缺样本 SKIP。"""
+    import subprocess, shutil as _sh
+    o = _imp("openpyxl", "写公式形态 xlsx", required=False)
+    if o is None:
+        note("造 sample-formulas.xlsx", "本机无 openpyxl，跳过")
+        return None
+    raw = os.path.join(out_dir, "_raw_formulas.xlsx")
+    wb = o.Workbook()
+    ws = wb.active
+    ws.title = "示例公式"
+    ws["A1"], ws["A2"] = 2, 3
+    ws["A3"] = "=A1+A2"
+    ws["B1"] = "=SUM(A1:A2)*2"
+    ws["B2"] = "=A1*10"
+    wb.save(raw)
+    ps = _sh.which("pwsh") or _sh.which("powershell")
+    ps1 = os.path.join(REPO, "scripts", "xlsx_recalc.ps1")
+    if not (ps and os.path.exists(ps1)):
+        os.remove(raw)
+        note("造 sample-formulas.xlsx", "本机无 Excel COM/pwsh，跳过（名册 recalc 两格按缺样本 SKIP）")
+        return None
+    try:
+        rc = subprocess.run([ps, "-NoProfile", "-File", ps1, "-Path", raw, "-Out", path],
+                            capture_output=True, timeout=300).returncode
+    except Exception:
+        rc = 9
+    os.remove(raw)
+    if rc != 0 or not os.path.exists(path):
+        note("造 sample-formulas.xlsx", "Excel 重算失败（rc=%s），不出货" % rc)
+        return None
+    return path
+
+
 def gen(out):
     os.makedirs(out, exist_ok=True)
     pymupdf = _imp("pymupdf", "造纯图像 PDF、光栅化位图、回读页数与文本层")
@@ -592,6 +628,9 @@ def gen(out):
         p = os.path.join(out, name)
         fn(x, p)
         jobs.append((name, p))
+    xp = build_formulas(out, os.path.join(out, "sample-formulas.xlsx"))
+    if xp:
+        jobs.append(("sample-formulas.xlsx", xp))
     return pymupdf, x, jobs
 
 
@@ -609,7 +648,21 @@ def verify(out, pymupdf, pypdf):
         kb = os.path.getsize(p)
         total += kb
         note("体积 " + f, "%.1f KB" % (kb / 1024.0))
-    say("四份样本齐活", present == len(files), "在场 %d/%d 合计 %.1f KB" % (present, len(files), total / 1024.0))
+    say("四份主样本齐活", present == len(files), "在场 %d/%d 合计 %.1f KB" % (present, len(files), total / 1024.0))
+    p = os.path.join(out, "sample-formulas.xlsx")
+    if os.path.exists(p):
+        note("体积 sample-formulas.xlsx", "%.1f KB" % (os.path.getsize(p) / 1024.0))
+        o = _imp("openpyxl", "回读 xlsx 形态", required=False)
+        if o:
+            wf = o.load_workbook(p)
+            wv = o.load_workbook(p, data_only=True)
+            s = wf.active
+            vals = {c: wv[s.title][c].value for c in ("A3", "B1", "B2")}
+            say("sample-formulas.xlsx 公式带新鲜缓存",
+                vals.get("A3") == 5 and vals.get("B1") == 10 and vals.get("B2") == 20 and str(s["A3"].value).startswith("="),
+                "A3=%s B1=%s B2=%s" % (vals.get("A3"), vals.get("B1"), vals.get("B2")))
+    else:
+        note("sample-formulas.xlsx", "不在场（生成需 Excel COM）；名册 recalc 两格将按缺样本 SKIP")
     say("总体积 <=1MB", total <= SIZE_CAP, "合计 %.1f KB / 上限 1024 KB" % (total / 1024.0))
 
     p = os.path.join(out, "resume.pdf")
@@ -687,8 +740,8 @@ def verify(out, pymupdf, pypdf):
                  if c["id"] != "assertions-bite" and not (c.get("requires") or {}).get("caps")]
         say("除自证格外每格都标 requires.caps", not nocap, "未标=%s" % nocap)
         known = {"word", "kit", "soffice", "pymupdf", "pdf2docx", "pypdf", "rapidocr",
-                 "python_docx", "openpyxl", "python_pptx"}
-        used = sorted({cap for c in cells for cap in (c.get("requires") or {}).get("caps", [])})
+                 "python_docx", "openpyxl", "python_pptx", "excel"}
+        used = sorted({x for c in cells for cap in (c.get("requires") or {}).get("caps", []) for x in cap.split("|") if x})   # 复合写法 kit|pymupdf 拆开对账（_cap 同口径）
         bad = [c for c in used if c not in known]
         say("requires.caps 全在能力表内", not bad, "不认识=%s 已标=%s" % (bad, used))
     else:

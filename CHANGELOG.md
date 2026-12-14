@@ -4,6 +4,29 @@
 
 ## 未发布
 
+## v0.1.4 - 2026-12-15
+
+按第二份外部验收日志（18 命令台账＋7 项问题清单）落实。收下两个 P1 静默假绿、依赖分档错位与打包卫生；「装完插件还要自己找东西装」的观感从机制上解决。
+
+### 修复
+
+- **`xlsx-recalc` 相对输出路径不再写错地方（验收缺陷 A，P1）**：相对 `$Out` 交给 Excel COM 后由它按自身工作目录（Office 默认「文档」）解析，产物不在目标位置却报 `RECALCED`——缓存判据建立在不存在的前提上。现先归一绝对路径（`docwk.py` 入口同做，双保险）、自动建父目录，报 `ok` 前断言落点，不成立打 `saveas-miss` 退 4。
+- **「缓存时效」探针真正跑起来了（验收缺陷 B，P1）**：`xlsx_recalc.ps1` 的 `GHOST_CLEAN` 诊断原与 JSON 契约同行 stdout，`xlsx_check.py` 整段 `json.loads` 必抛、恒 WARN「调用失败」——缓存过期判据从未生效。现诊断走 stderr，消费端只取首个 `{` 行并加产物存在断言；`xlsx_check.py` 调外壳改 `pwsh → powershell` 回退（只有 5.1 的机器此前同样恒缺这条探针）。
+- **解释器发现链改捆绑 runtime 优先**：旧序 PATH 在前，先命中裸的系统 Python，造成「插件装完还要补依赖」错觉——宿主捆绑解释器本已自带 python-docx/openpyxl/python-pptx/lxml/Pillow。`docwk.ps1` 与收编后的 `setup_pdf.ps1` 统一为 `DOC_WORK_PYTHON → 宿主捆绑 → PATH`；SKILL.md §1 早已写着这个顺序，本次代码对齐文档。
+- **`setup_pdf.ps1` 的 `--size` 复核修好**：`--size` 原被写进 `Join-Path` 当路径片段——该行在真实安装路径上（DryRun 之后），此前从没执行过。改独立参数传入。
+
+### 新增
+
+- **`docwk.py setup` 一键补依赖**：`--core` 补核心六包、默认补 PDF 扩展六库；转调 `scripts/setup_pdf.ps1`（`setup_probe.py` 先探现成库，齐即跳过下载；镜像按 阿里→清华→默认 PyPI 回退；`-Packages` 可显式覆盖）。
+- **setup_pdf.ps1 / setup_probe.py 收编入技能仓并登记索引**：两脚本此前只存在于 npm 插件 overlay，SKILL.md 无索引、probe 无失败退路——外部副本 lint 3 红（验收缺陷 E）即此。现入仓统一守门；probe 输出 `HAVE/MISSING` 计数、缺库退 3（自证契约）。
+- **依赖两档拆分**：`requirements.txt`＝核心档（三件套读写＋pymupdf——它是 render 光栅化当前唯一后端，验收缺陷 C 证明放按需档会让新机器首跑零图退 3）；`requirements-pdf.txt`＝扩展档（pypdf/pdf2docx/pdfplumber/reportlab/docxtpl/rapidocr）。`skill_lint.py` 判据 8 改读两档并集；`doctor` 的 `PDFLIBS=none` 文案点明 render 依赖并指一键补。
+- **名册两格（非像素判据，验收缺陷 A/B 各一格）**：`recalc-relative-out`（裸 `pwsh -File xlsx_recalc.ps1` 传相对 OUT，产物必须落调用目录——专咬 ps1 自身的归一路径，不被入口兜底掩盖）与 `recalc-cached-probe`（`xlsx-check` 必须出「缓存与重算一致」断言行且无「调用失败」——探针失效的回归网）。样本 `sample-formulas.xlsx` 由 `make_fixtures.py` 经真 Excel 重算产出（openpyxl 写不了缓存值；无 Excel 机器上该样本缺席、两格按缺样本 SKIP）；`regress` 新增步骤级 `cwd` 支持。
+
+### 文档
+
+- README「30 秒上手」「依赖矩阵」「子命令表」、environment.md 依赖矩阵、formats/pdf.md「库从哪来」同步两档口径与一键补依赖路径。
+- 安装副本名册 SKIP 文案改指「样本由上游随包分发」，不再指向插件不含的 `tools/make_fixtures.py`（验收缺陷 D 的口径面；样本随包问题在封装层处理）。
+
 ## v0.1.3 - 2026-12-14
 
 ### 修复

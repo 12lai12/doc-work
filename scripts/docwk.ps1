@@ -1,15 +1,17 @@
 ﻿# docwk 启动器：python 不在 PATH 时（Windows 上直接敲 python 可能命中 Microsoft Store 占位）用它。
 # 用法: pwsh -File scripts/docwk.ps1 <子命令> [参数…]
-# 解释器候选: DOC_WORK_PYTHON → PATH 里的 python/python3/py → 宿主捆绑 python（DSH_HOME / USERPROFILE\.dsh）
+# 解释器候选: DOC_WORK_PYTHON → 宿主捆绑 python（DSH_HOME / USERPROFILE\.dsh）→ PATH 里的 python/python3/py
+# 捆绑优先（2026-12-15 外部验收结论）：自带 runtime 预装核心库，而用户 PATH 上的系统 python 更可能是裸的——
+# 旧序（PATH 在前）让裸解释器抢先命中，造成「装完插件还得自己 pip」的错觉。想用自己的解释器请显式设 DOC_WORK_PYTHON，它永远最优先。
 $ErrorActionPreference = 'Stop'
 $cands = @()
 if ($env:DOC_WORK_PYTHON) { $cands += $env:DOC_WORK_PYTHON }
+if ($env:DSH_HOME) { $cands += (Join-Path $env:DSH_HOME 'dsh-runtimes\dsh-primary-runtime\dependencies\python\python.exe') }
+if ($env:USERPROFILE) { $cands += (Join-Path $env:USERPROFILE '.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\python\python.exe') }
 foreach ($n in 'python', 'python3', 'py') {
   $g = Get-Command $n -ErrorAction SilentlyContinue
   if ($g) { $cands += $g.Source }
 }
-if ($env:DSH_HOME) { $cands += (Join-Path $env:DSH_HOME 'dsh-runtimes\dsh-primary-runtime\dependencies\python\python.exe') }
-if ($env:USERPROFILE) { $cands += (Join-Path $env:USERPROFILE '.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\python\python.exe') }
 
 # Windows 的 python/python3 常常是 Microsoft Store 的 0 字节占位（App Execution Alias）：
 # 文件存在、Test-Path 为真，一跑就把系统「设置/商店」页面拉起来。所以逐个验活——

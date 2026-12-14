@@ -31,6 +31,7 @@ r"""docwk —— doc-work 的总入口（一个命令代替一串命令）。
   lint                                           技能自身守门（= skill_lint.py）
   regress [--quick|--full] [--cell ID]             名册回归：历史翻车样本×判据矩阵（改 doc-work 必附输出）
   quick IN.pdf OUT.docx | quick IN.docx              轻档一键：判型→转换/探型→3 行收口（重任务禁用，见 §0 两档）
+  setup [--core|--pdf]                 一键补依赖：--core 装核心档六包（含 pymupdf）；默认装 PDF 扩展档
 
 退出码：0 通过；1 断言失败；2 用法/输入错；3 渲染不出图；4 Word/COM 不可用（已尝试降级）；5 扫描件超范围（quick 判型）
 """
@@ -235,6 +236,8 @@ def _cap(name):
         return _has_module('pymupdf') or _has_module('fitz')
     if name == 'rapidocr':
         return _has_module('rapidocr_onnxruntime') or _has_module('rapidocr')
+    if name in ('excel', 'excel_com'):
+        return _has_excel_com()
     if name == 'python_docx':
         return _has_module('docx')
     return _has_module(name)
@@ -600,6 +603,24 @@ def cmd_pdf2docx(argv):
     return 0
 
 
+def _has_excel_com():
+    """Excel COM 是否可用（与 Word 同理探 Excel.Application；同一次进程内只测一次）。名册 excel 格用。"""
+    if 'excel' in _CAPS:
+        return _CAPS['excel']
+    ok = False
+    if os.name == 'nt':
+        try:
+            rc, out, err = run_capture([PS_SHELL, '-NoProfile', '-Command',
+                                        'try{$x=New-Object -ComObject Excel.Application;$v=$x.Version;$x.Quit();'
+                                        '[System.Runtime.InteropServices.Marshal]::ReleaseComObject($x)|Out-Null;'
+                                        'Write-Output ("EXCEL="+$v)}catch{Write-Output "NOEXCEL"}'], timeout=90)
+            ok = rc == 0 and 'EXCEL=' in out
+        except Exception:
+            ok = False
+    _CAPS['excel'] = ok
+    return ok
+
+
 def cmd_doctor(argv):
     """一次性把「这个会话能用哪条通道」测出来——文档说不清，因为沙箱模式每次都可能不同。"""
     import json
@@ -627,7 +648,7 @@ def cmd_doctor(argv):
     print('KIT      = ' + ('ok ' + os.path.basename(kit) if (node and kit) else 'missing（DSH 自带；非 DSH 环境可忽略）'))
     print('SOFFICE  = ' + (soff or 'missing（装 LibreOffice 即有通用渲染/导出通道）'))
     print('PYLIBS   = ' + (libs or '用解释器 site-packages'))
-    print('PDFLIBS  = ' + (', '.join(res['pdf_libs']) or 'none（pdf/ocr/pdf2docx 子命令会退 3）'))
+    print('PDFLIBS  = ' + (', '.join(res['pdf_libs']) or 'none（pymupdf 属核心档：render 出图、pdf/ocr/pdf2docx 都靠它——一键补: docwk.py setup）'))
     best = 'Word（版式/页码以它为准）' if res['word_com'].startswith('ok') else ('Kit' if (node and kit) else ('LibreOffice' if soff else 'none'))
     print('建议通道 = ' + best + ('' if best == 'none' else '（判版式用 render，页码用 toc-from-pdf）'))
     if best == 'none':
@@ -736,15 +757,30 @@ def cmd_xlsx_recalc(argv):
         sys.stderr.write('用法: docwk.py xlsx-recalc IN.xlsx OUT.xlsx\n')
         return 2
     src = _need(argv[0])
+    dst = os.path.abspath(argv[1])  # 缺陷A（2026-12-15 外部验收）：相对路径会被 Excel COM 按它自己的工作目录解析——入口先归一，ps1 内还有双保险
     rc, out, err = run_capture([PS_SHELL, '-NoProfile', '-File', os.path.join(HERE, 'xlsx_recalc.ps1'),
-                                '-Path', src, '-Out', argv[1]], timeout=300)
+                                '-Path', src, '-Out', dst], timeout=300)
     sys.stdout.write(out)
     sys.stderr.write(err)
     if rc != 0:
         print('RECALC_FAIL（受限沙箱/没装 Excel）；可改走 Kit：libreoffice --convert-to 不重算公式缓存，只能人工复核')
         return 4
-    print('RECALCED -> ' + os.path.abspath(argv[1]))
+    print('RECALCED -> ' + dst)
     return 0
+
+
+def cmd_setup(argv):
+    """一键补依赖：--core 装核心档六包（含 pymupdf）；默认装 PDF 扩展档。转调 setup_pdf.ps1（先探现成库，齐即跳过下载）。"""
+    ps = os.path.join(HERE, 'setup_pdf.ps1')
+    cmd = [PS_SHELL, '-NoProfile', '-File', ps]
+    if argv and argv[0] == '--core':
+        cmd += ['-Core']
+    rc, out, err = run_capture(cmd, timeout=1800)
+    sys.stdout.write(out)
+    sys.stderr.write(err)
+    if rc != 0:
+        sys.stderr.write('SETUP_FAIL rc=%s——三源皆败多为网络/代理；退路是按 requirements.txt / requirements-pdf.txt 手工 pip\n' % rc)
+    return rc
 
 
 def cmd_pptx_spec(argv):
@@ -935,7 +971,7 @@ def cmd_regress(argv):
         missing = sorted({p.split('/', 1)[1] for p in set(_re.findall(r'\{FIX\}/[\w.\-]+', blob))
                          if not os.path.exists(os.path.join(FIX, p.split('/', 1)[1]))})
         if missing:
-            skips.append('%s 缺样本 %s（跑 tools/make_fixtures.py 重生成，别删判据）' % (cell['id'], ','.join(missing)))
+            skips.append('%s 缺样本 %s（仓库内跑 tools/make_fixtures.py 重生成；安装副本应随包带样本，缺了报上游）' % (cell['id'], ','.join(missing)))
             continue
         lack = [c for c in (cell.get('requires') or {}).get('caps', []) if not _cap(c)]
         if lack:
@@ -959,13 +995,14 @@ def cmd_regress(argv):
                 cmd2 = [PS_SHELL, '-NoProfile', '-File', os.path.join(HERE, c[1] + '.ps1')] + expand(list(c[2:]))
             else:
                 cmd2 = [PY, os.path.join(HERE, 'docwk.py')] + expand(list(c))
-            rc, out, err = run_capture(cmd2, timeout=300)
+            step_cwd = expand(st['cwd']) if st.get('cwd') else None   # 步骤级 cwd（缺陷 A 的相对路径判据格要用）
+            rc, out, err = run_capture(cmd2, cwd=step_cwd, timeout=300)
             text = out + err
             if rc != st.get('exit', 0) and _com_flaky(text):
                 # Word/COM 偶发 80080005（服务器运行失败）：同一步重试一次再判定，重试过要在账上留痕
                 text = text + ' [FLAKY-COM] 命中 COM 瞬时错误，已重试一次'
                 _t.sleep(4)
-                rc, out, err = run_capture(cmd2, timeout=300)
+                rc, out, err = run_capture(cmd2, cwd=step_cwd, timeout=300)
                 text = out + err + '\n[RETRIED]'
             want = st.get('exit', 0)
             ok = (rc == want)
@@ -1048,7 +1085,7 @@ ROUTES = {
     'xlsx-recalc': cmd_xlsx_recalc,
     'doctor': cmd_doctor,
     'images': lambda a: cmd_pass('ref_images.py', a),
-    'selftest': cmd_selftest, 'lint': cmd_lint, 'regress': cmd_regress, 'quick': cmd_quick,
+    'selftest': cmd_selftest, 'lint': cmd_lint, 'regress': cmd_regress, 'quick': cmd_quick, 'setup': cmd_setup,
 }
 
 

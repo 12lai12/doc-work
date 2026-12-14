@@ -1,0 +1,9 @@
+# PDF 扩展档（按需）：pdf2docx 保格式转换、rapidocr 扫描件 OCR、pdfplumber 深解析、reportlab/docxtpl 生成类才需要。
+# 一键补齐：docwk.py setup（内部走 scripts/setup_pdf.ps1：先探现成库，缺才装，镜像按 阿里→清华→默认 PyPI 回退）。
+pypdf>=4.0
+pdf2docx>=0.5
+pdfplumber>=0.11
+reportlab>=4.0
+docxtpl>=0.16
+rapidocr>=2.0
+# 旧包名 rapidocr-onnxruntime 也兼容（ocr_doc.py 与 setup_probe.py 都试 rapidocr → rapidocr_onnxruntime），但只装旧名时请确认版本>=1.3

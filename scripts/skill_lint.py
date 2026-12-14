@@ -194,8 +194,12 @@ def main(argv):
             fails.append('SKILL.md 缺小节: ' + sec)
 
     # 8 依赖耦合：别人照 requirements 装完，脚本必须 import 得到。历史上 rapidocr 两名混写把名册 ocr 格判红过（12-14 部署实测）。
-    reqp = os.path.join(skill, 'requirements.txt')
-    declared = set(re.findall(r'^([A-Za-z0-9_.\-]+)', open(reqp, encoding='utf-8').read(), re.M)) if os.path.exists(reqp) else set()
+    # v0.1.4 起依赖分两档（requirements.txt 核心 / requirements-pdf.txt 扩展），耦合判据看两档并集
+    declared = set()
+    for reqp in ('requirements.txt', 'requirements-pdf.txt'):
+        rp = os.path.join(skill, reqp)
+        if os.path.exists(rp):
+            declared |= set(re.findall(r'^([A-Za-z0-9_.\-]+)', open(rp, encoding='utf-8').read(), re.M))
     ALIAS = {
         'docx': 'python-docx', 'pptx': 'python-pptx', 'openpyxl': 'openpyxl',
         'lxml': 'lxml', 'PIL': 'Pillow', 'fitz': 'pymupdf', 'pymupdf': 'pymupdf',

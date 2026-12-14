@@ -20,6 +20,7 @@ except Exception:
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+PS_SHELL = shutil.which('pwsh') or shutil.which('powershell') or 'pwsh'  # 只有 5.1 的机器别因缺 pwsh 让缓存时效恒 WARN
 
 
 def recalc_copy(path):
@@ -30,16 +31,21 @@ def recalc_copy(path):
     tmpd = tempfile.mkdtemp(prefix='xlsxrc_')
     out = os.path.join(tmpd, 'recalc.xlsx')
     try:
-        p = subprocess.run(['pwsh', '-NoProfile', '-File', ps1, '-Path', path, '-Out', out],
+        p = subprocess.run([PS_SHELL, '-NoProfile', '-File', ps1, '-Path', path, '-Out', out],
                            capture_output=True, timeout=300)
         txt = (p.stdout or b'').decode('utf-8', 'ignore').strip()
-        if p.returncode != 0 or not txt.startswith('{'):
+        # stdout 契约：只取首个以 { 开头的行——诊断信息（GHOST_CLEAN 等）一律走 stderr（缺陷 B，v0.1.4 双侧都收口）
+        first = next((ln.strip() for ln in txt.splitlines() if ln.strip().startswith('{')), '')
+        if p.returncode != 0 or not first:
             shutil.rmtree(tmpd, ignore_errors=True)
             return None, 'COM 不可用或重算失败：' + txt[:120]
-        d = json.loads(txt)
+        d = json.loads(first)
         if d.get('error'):
             shutil.rmtree(tmpd, ignore_errors=True)
             return None, 'Excel 重算报错：' + str(d['error'])[:120]
+        if not os.path.exists(out):
+            shutil.rmtree(tmpd, ignore_errors=True)
+            return None, '重算报 ok 但产物不在盘上（ps1 侧已断言，此处理应到不了）'
         return out, None
     except Exception as e:
         shutil.rmtree(tmpd, ignore_errors=True)

@@ -17,11 +17,11 @@ description: 任务涉及 Word/PPT/Excel/PDF 文件（.docx/.pptx/.xlsx/.pdf 等
 
 ## 1. 开工 30 秒：资源路由（强制）
 
-**前置检查（第一次用先跑）**：`python scripts/docwk.py doctor` —— 打印本机可用通道（`WORD_COM` / `KIT` / `SOFFICE` / `PYLIBS` / `PDFLIBS` / 建议通道），据此决定这轮走 Word 还是降级通道，不必再猜环境。
+**前置检查（第一次用先跑）**：`python scripts/docwk.py doctor` —— 打印本机可用通道（`WORD_COM` / `KIT` / `SOFFICE` / `PYLIBS` / `PDFLIBS` / 建议通道），据此决定这轮走 Word 还是降级通道，不必再猜环境；`PDFLIBS=none` 时 `docwk.py setup` 一键补齐（解释器优先用宿主捆绑——除 pymupdf 外核心库皆自带）。
 
 表里给了脚本的，**只准调用，禁止现写等价脚本**。本表不记个案数值（某份稿子的页码/线宽/体积一律进任务档案）。
 
-**总入口（优先用它）**：`python scripts/docwk.py <子命令> …`。Windows 上若 `python` 不在 PATH，用 `pwsh -File scripts/docwk.ps1 <子命令> …` 启动器（它按 `DOC_WORK_PYTHON` → 宿主捆绑解释器 → PATH 的顺序找）；每个子命令都支持 `--help`。 —— 顺序、参数、退出码、渲染通道降级都已固化：`doctor`（开局先测本会话能用哪条通道）/ `spec`（量规格）/ `check`（一条命令打完断言，可加 `--expect spec.json`）/ `render`（三级通道：Office COM → LibreOffice Kit → 系统 LibreOffice；降级会打印 `CHANNEL=`，**降级通道版式有差，必须写进交付说明**）/ `normalize` / `fill` / `pdf` / `pdf-render`（PDF 出整页图）/ `pdf2docx` / `toc-from-pdf` / `toc-patch` / `images` / `selftest` / `lint` / `regress`（名册回归，见 §4 末）/ `quick`（§0 轻档一键）。触发分层见 §4。下表各行=「该读什么＋该调什么」，具体脚本只是它的内部件。可选环境变量（脚本已实现）：`DOC_WORK_PYTHON`、`DOC_WORK_NODE`、`DOC_WORK_KIT_CLI`、`DOC_WORK_SOFFICE`、`DOC_WORK_LIBS`（PDF 扩展库目录）、`DOC_WORK_FIXTURES`、`DOC_WORK_TMP`（任务中间产物目录）。
+**总入口（优先用它）**：`python scripts/docwk.py <子命令> …`。Windows 上若 `python` 不在 PATH，用 `pwsh -File scripts/docwk.ps1 <子命令> …` 启动器（它按 `DOC_WORK_PYTHON` → 宿主捆绑解释器 → PATH 的顺序找）；每个子命令都支持 `--help`。 —— 顺序、参数、退出码、渲染通道降级都已固化：`doctor`（开局先测本会话能用哪条通道）/ `spec`（量规格）/ `check`（一条命令打完断言，可加 `--expect spec.json`）/ `render`（三级通道：Office COM → LibreOffice Kit → 系统 LibreOffice；降级会打印 `CHANNEL=`，**降级通道版式有差，必须写进交付说明**）/ `normalize` / `fill` / `pdf` / `pdf-render`（PDF 出整页图）/ `pdf2docx` / `toc-from-pdf` / `toc-patch` / `images` / `selftest` / `lint` / `regress`（名册回归，见 §4 末）/ `quick`（§0 轻档一键）/ `setup`（一键补依赖，--core 补核心档）。触发分层见 §4。下表各行=「该读什么＋该调什么」，具体脚本只是它的内部件。可选环境变量（脚本已实现）：`DOC_WORK_PYTHON`、`DOC_WORK_NODE`、`DOC_WORK_KIT_CLI`、`DOC_WORK_SOFFICE`、`DOC_WORK_LIBS`（PDF 扩展库目录）、`DOC_WORK_FIXTURES`、`DOC_WORK_TMP`（任务中间产物目录）。
 
 | 我要做的事 | 必须先读 | 必须调用 |
 |---|---|---|
@@ -114,7 +114,7 @@ description: 任务涉及 Word/PPT/Excel/PDF 文件（.docx/.pptx/.xlsx/.pdf 等
 
 | 脚本 | 用途 | 失败判据 |
 |---|---|---|
-| **docwk.py** | **总入口**：doctor / quick / spec / check / render / normalize / fill / toc-* / pdf / pdf-render / pdf2docx / ocr / pptx-* / xlsx-* / images / selftest / lint / regress | 子命令退出码（1 断言红、3 无图或缺库、4 COM 不可用、5 扫描件超范围〔quick〕） |
+| **docwk.py** | **总入口**：doctor / quick / spec / check / render / normalize / fill / toc-* / pdf / pdf-render / pdf2docx / ocr / pptx-* / xlsx-* / images / selftest / lint / regress / setup（一键补依赖，转调 setup_pdf.ps1＋setup_probe.py：先探现成库缺才装，默认扩展六库、--core 补核心六包） | 子命令退出码（1 断言红、3 无图或缺库、4 COM 不可用、5 扫描件超范围〔quick〕；setup 三镜像皆败退 1） |
 | regress_manifest.json ＋ `fixtures/` | 名册：历史翻车样本快照×判据（域×格），`docwk.py regress` 读它跑矩阵；每格可写 `requires.caps` | 红一格退 1；缺能力或缺样本 SKIP 不判红 |
 | fill_docx.py | 按变更包逐段替换（先 `--dry-run`） | 未命中处数、dry-run 改动数 |
 | audit_docx.py | 断言一次打完 + 覆盖行（25 项） | 总失败项 ≠ 0 |
@@ -134,6 +134,6 @@ description: 任务涉及 Word/PPT/Excel/PDF 文件（.docx/.pptx/.xlsx/.pdf 等
 | pptx_fill.py | 按版式占位符填页（内容包 JSON，超长自动分页） | 未填 >0 |
 | xlsx_probe.py | 盘 Excel：工作表/公式/错误值/图表/列宽/合并 | 读不出或解析失败 |
 | xlsx_check.py | Excel 断言：错误值/公式缓存/缓存过期/列宽截断/打印超宽 | FAIL ≠ 0 |
-| xlsx_recalc.ps1 | Excel COM 重算整本并存副本（判缓存是否旧值的唯一真值来源；仅 Windows＋Excel） | 退出 4＝COM 不可用 |
+| xlsx_recalc.ps1 | Excel COM 重算整本并存副本（判缓存是否旧值的唯一真值来源；相对输出自动归一绝对路径，诊断走 stderr；仅 Windows＋Excel） | 退出 4＝COM 不可用或落点缺失 |
 | 可选外部工具：pptx-automizer | 克隆模板样页并替换文本/表/图/图表（Node 库，需自备 Node 并自行安装，见 README 依赖矩阵；不用它也能靠 python-pptx ＋ COM 完成） | AUTOMIZER_FAIL |
 | skill_lint.py | 本技能自身守门：交叉引用、个案数值、探针字段、脚本自证 | 违规 ≠ 0 |

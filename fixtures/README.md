@@ -37,6 +37,9 @@ python tools/make_fixtures.py --check       # 只验形态，不改文件
 | `sample-report.docx` | thesis-e2e | 整册四连：目录别名瞎猜、混合宽表崩、按页渲图谎报成功、
   越页不诚实退 3 | 封面真下划线（`w:u`）+ TOC 域目录 + 一级标题 5 带 outlineLvl + 表注与表格 +
   页脚 PAGE 域恰在 1 个部件；Word 实测跨多页，越页渲图退 3 |
+| `sample-formulas.xlsx` | recalc-relative-out、recalc-cached-probe | Excel 重算链的两个静默假绿：
+  相对输出落别处却报成功；诊断串污染 stdout 让缓存时效探针恒「调用失败」 | 5 格含 3 公式；缓存由**真 Excel 重算**
+  产出（openpyxl 写不了缓存值，伪造即失真）——生成需本机有 Excel＋pwsh，缺则该样本缺席、两格按缺样本 SKIP |
 
 ## requires.caps 的口径
 

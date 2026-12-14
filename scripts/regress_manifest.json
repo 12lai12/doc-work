@@ -205,6 +205,66 @@
    ]
   },
   {
+ "id": "recalc-relative-out",
+ "tier": "full",
+ "requires": {
+  "caps": [
+   "excel"
+  ]
+ },
+ "origin": "2026-12-15 外部验收缺陷A：xlsx-recalc 传相对输出，Excel COM 按自身工作目录解析，产物落「文档」却报 RECALCED 成功——缓存判据建立在不存在的前提上",
+ "desc": "裸调 ps1 传相对 OUT，归一后产物必须落调用目录",
+ "steps": [
+  {
+   "cmd": [
+    "pwsh",
+    "xlsx_recalc",
+    "-Path",
+    "{FIX}/sample-formulas.xlsx",
+    "-Out",
+    "rel2.xlsx"
+   ],
+   "cwd": "{TMP}",
+   "exit": 0,
+   "contains": [
+    "\"ok\":true"
+   ],
+   "not": [
+    "saveas-miss",
+    "Traceback"
+   ],
+   "min_kb": "{TMP}/rel2.xlsx=1"
+  }
+ ]
+},
+{
+ "id": "recalc-cached-probe",
+ "tier": "full",
+ "requires": {
+  "caps": [
+   "excel"
+  ]
+ },
+ "origin": "2026-12-15 外部验收缺陷B：GHOST_CLEAN 诊断与 JSON 同行 stdout，xlsx_check 整段 json.loads 必抛，缓存时效探针恒 WARN「调用失败」——判据从未真跑",
+ "desc": "xlsx-check 出「缓存与重算一致」断言行，无「调用失败」",
+ "steps": [
+  {
+   "cmd": [
+    "xlsx-check",
+    "{FIX}/sample-formulas.xlsx"
+   ],
+   "exit": 0,
+   "contains": [
+    "缓存与重算一致"
+   ],
+   "not": [
+    "调用失败",
+    "Traceback"
+   ]
+  }
+ ]
+},
+{
    "id": "thesis-e2e",
    "tier": "full",
    "requires": {

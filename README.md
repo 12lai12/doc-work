@@ -43,7 +43,8 @@ Notes: skill prose is Chinese (the trigger phrases, pitfall names and verdict la
 ```bash
 git clone <你的仓库地址> doc-work   # 直连不通见下方「取源」
 cd doc-work
-pip install -r requirements.txt          # 只装读写三件套；装不上先换镜像源（见 references/environment.md）
+pip install -r requirements.txt          # 核心六包（含 render 要用的 pymupdf）；PDF 扩展档见依赖矩阵
+python scripts/docwk.py setup            # 或一键：先探现成库，缺才装（阿里→清华→PyPI 回退）
 python scripts/docwk.py doctor           # 打印这台机器能用哪条渲染/转换通道
 python scripts/docwk.py selftest         # 不碰任何真实文件，验证断言真的会咬人
 ```
@@ -109,15 +110,14 @@ doc-work/
 | 能力 | 必需性 | 说明 |
 |---|---|---|
 | Python 3.10+ | **必需** | 所有脚本；同机有多套解释器（PATH 一套、宿主捆绑一套）时两边都要装齐，或用 `DOC_WORK_PYTHON` 固定一套 |
-| python-docx / openpyxl / python-pptx / lxml / Pillow | **必需** | 读写 Office 三件套（`requirements.txt` 已列） |
+| python-docx / openpyxl / python-pptx / lxml / Pillow / pymupdf | **必需（核心档）** | 读写 Office 三件套 + 光栅化，`requirements.txt` 已列；DSH 捆绑解释器自带前五件，只差 pymupdf——`docwk.py setup --core` 一键补 |
 | Microsoft Word / Excel / PowerPoint（仅 Windows） | 强烈推荐 | 版式真值通道：页数、分页、溢出量测、导出。**页码只能以 Word 为准** |
 | LibreOffice（`soffice`） | 推荐 | 无 Word 时的通用通道：转 PDF、导出、渲染 |
-| PyMuPDF（渲图兜底） | 推荐 | Word 只导出 PDF，**PDF→PNG 这一步**需要 Kit 或 PyMuPDF 任一；只有 Word 的机器靠 PyMuPDF 也能出图 |
-| PyMuPDF（`pymupdf`） | PDF 任务需要 | PDF 探测兜底引擎、扫描件渲染、降级通道光栅化 |
-| pdf2docx | PDF 保格式改内容需要 | 「先转 docx 再改」路线依赖它 |
-| pypdf / pdfplumber | 可选 | 常规 PDF 读取与表格抽取 |
-| rapidocr（旧包名 rapidocr-onnxruntime 也兼容） | 扫描件 OCR 需要 | 只承诺文本级抽取，版面重建/手写/印章属超范围；两个包名 import 路径不同，脚本会自动回退 |
-| reportlab / docxtpl | 可选 | 生成 PDF / 模板填充 |
+| pymupdf | **必需（核心档，v0.1.4 起）** | Word 只导出 PDF，**PDF→PNG 这一步**靠 Kit 或它；缺它 render 出不了图（12-15 外部验收缺陷 C 的教训，已从按需档提上来） |
+| pdf2docx | 扩展档 | 「先转 docx 再改」路线依赖它；`docwk.py setup` 或 `requirements-pdf.txt` |
+| pypdf / pdfplumber | 扩展档 | 常规 PDF 读取与表格抽取 |
+| rapidocr（旧包名 rapidocr-onnxruntime 也兼容） | 扩展档 | 扫描件 OCR 需要；只承诺文本级抽取，版面重建/手写/印章属超范围；两个包名 import 路径不同，脚本会自动回退 |
+| reportlab / docxtpl | 扩展档 | 生成 PDF / 模板填充 |
 | DSH LibreOffice Kit | 可选 | DSH 桌面端自带；非 DSH 环境忽略该行 |
 | Node + pptx-automizer | 可选 | 克隆模板样页；没有它也能靠 python-pptx + COM 完成 |
 
@@ -159,6 +159,7 @@ doc-work/
 | `pptx-spec` / `pptx-fill` / `pptx-check` / `pptx-render` | PPT 盘版式 → 按版式填 → 断言（溢出用 COM 量，不渲图）→ 只渲被点名页 |
 | `xlsx-spec` / `xlsx-check` / `xlsx-recalc` | Excel 盘表 → 断言 → 用 COM 真重算一遍另存 |
 | `selftest` / `lint` / `regress` | 自检断言会咬人 / 技能自身守门 / 名册回归 |
+| `setup [--core\|--pdf]` | 一键补依赖：核心六包 / PDF 扩展六库（探针先验现成库，齐即跳过下载） |
 
 每个子命令都支持 `--help`。
 

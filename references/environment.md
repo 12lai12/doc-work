@@ -73,12 +73,12 @@
 | python-pptx | pptx 读写 | `python -c "import pptx; print(pptx.__version__)"` |
 | lxml | OOXML 底层 | `python -c "import lxml.etree"` |
 | Pillow | 像素/图片 | `python -c "import PIL; print(PIL.__version__)"` |
+| pymupdf | render 光栅化（当前唯一后端）、pdf 探测兜底 | `python -c "import pymupdf; print('OK')"` |
 
-**② PDF 扩展——按需装，或把已含它们的目录指到 `DOC_WORK_LIBS`：**
+**② PDF 扩展（`requirements-pdf.txt`）——按需装：`docwk.py setup` 一键（先探现成库，缺才装），或把已含它们的目录指到 `DOC_WORK_LIBS`：**（pymupdf 已升核心档，不在此列）
 
 | 库 | 子命令 | 探针 |
 |---|---|---|
-| pymupdf | pdf_probe 兜底、lo 光栅化 | `python -c "import pymupdf; print('OK')"` |
 | pypdf | `pdf`（默认引擎） | `python -c "import pypdf"` |
 | pdfplumber | 表格抽取 | `python -c "import pdfplumber"` |
 | pdf2docx | `pdf2docx` | `python -c "import pdf2docx"` |
@@ -86,7 +86,7 @@
 | rapidocr（旧名 rapidocr-onnxruntime 亦可） | `ocr` | `python -c "import rapidocr"` |
 | docxtpl | 模板循环渲染（可选） | `python -c "import docxtpl"` |
 
-- **两套解释器＝两份依赖**：PATH 上的 python 与宿主捆绑的 python 常被交替使用（手敲走 PATH、启动器优先捆绑），只装一边就会出现「同一个技能两台行为不一样」。两边都按本表装齐，或用 `DOC_WORK_PYTHON` 钉死一套。
+- **两套解释器＝两份依赖**：PATH 上的 python 与宿主捆绑的 python 常被交替使用（手敲 `python …` 走 PATH；启动器 v0.1.4 起捆绑优先，只装 PATH 一边就会出现「同一个技能两台行为不一样」。推荐把库补进捆绑解释器（`docwk.py setup` 即装向它），或用 `DOC_WORK_PYTHON` 钉死一套。
 - **`pip install -r requirements.txt` 装完必须能 import 到脚本用的名字**：包名与 import 名不总是一回事（`python-docx`→`docx`、`rapidocr` 旧名是 `rapidocr-onnxruntime`）。本仓库用 `skill_lint.py` 第 8 条把两者对起来，改依赖就跑 `python scripts/skill_lint.py`。
 - **写环境变量别用 `setx`**：值里的反斜杠成串丢失（实测过）。改用正斜杠路径 + `[Environment]::SetEnvironmentVariable('DOC_WORK_KIT_CLI','D:/path/lib/cli.js','User')`，重启宿主生效；临时验证用 `$env:DOC_WORK_KIT_CLI='...'`。
 - **镜像整仓取源要逐文件校验**：直连被阻断时拉镜像 zip（README「取源」），再拿 jsDelivr 的文件清单比**文件数与字节数**，缺/差/多三项为空才算拿到完整仓库——镜像下载最怕缺文件不报错。
@@ -110,7 +110,7 @@
   ```
 - 整包离线装到独立目录（无网/多机复用）：`python -m pip install --target <libs目录> pymupdf pypdf pdfplumber pdf2docx reportlab docxtpl`，然后 `DOC_WORK_LIBS=<libs目录>`。**换解释器或升级 Python 后要重装一次**——C 扩展跟版本走，漂移会导致 import 失败。
 - Kit 找不到时：`doctor` 的 `KIT = missing` 只代表没探到。DSH 桌面端自带 Kit，装在非系统盘时从环境变量根探不到（v0.1.1 起补了多盘探测），仍缺就手工指路：`DOC_WORK_KIT_CLI=<DSH安装目录>/resources/app.asar.unpacked/dsh/node_modules/@deepseek-ai/libreoffice-kit/lib/cli.js`（正斜杠，别用 setx）。
-- 一条命令体检：`python scripts/docwk.py doctor` 的 `PDFLIBS` 行列出本机认到的库，`none` 即 `pdf` / `ocr` / `pdf2docx` 会退 3。
+- 一条命令体检：`python scripts/docwk.py doctor` 的 `PDFLIBS` 行列出本机认到的库，`none` 即 `render` 出图与 `pdf` / `ocr` / `pdf2docx` 会退 3/4——`docwk.py setup` 一键补。
 
 ## 网络（装库/取原文前先看一眼）
 - 装库前先估网络：pypi 官方源在部分网络反复断流（0.x MB/分钟、resume 后仍停滞）。装前估耗时、设超时，停滞即止损，别把任务挂在下载上；可换就近镜像（如清华 `-i https://pypi.tuna.tsinghua.edu.cn/simple`，60MB 量级约 2 分钟，示例值按你的网络实测为准）。

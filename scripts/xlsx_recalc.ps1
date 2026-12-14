@@ -9,11 +9,14 @@
 #>
 param([Parameter(Mandatory=$true)][string]$Path, [Parameter(Mandatory=$true)][string]$Out)
 $ErrorActionPreference = 'Stop'
+# 缺陷A（2026-12-15 外部验收，P1）：相对 $Out 会被 Excel COM 按它自己的工作目录（Office 默认「文档」）解析，
+# 产物落别处却报成功——静默假绿。先归一为绝对路径，保存后再断言落点。
+if (-not [System.IO.Path]::IsPathRooted($Out)) { $Out = Join-Path (Get-Location).Path $Out }
 
 function Stop-GhostOfficeProcess([string]$name) {
   # 只收拾没有主窗口的残留实例（脚本崩了留下的僵尸）；有窗口＝你自己正开着文档，绝不代你关
   $g = @(Get-Process $name -ErrorAction SilentlyContinue | Where-Object { [string]::IsNullOrWhiteSpace($_.MainWindowTitle) })
-  if ($g.Count -gt 0) { Write-Output ("GHOST_CLEAN=" + $name + " x" + $g.Count); $g | Stop-Process -Force -ErrorAction SilentlyContinue }
+  if ($g.Count -gt 0) { [Console]::Error.WriteLine("GHOST_CLEAN=" + $name + " x" + $g.Count); $g | Stop-Process -Force -ErrorAction SilentlyContinue }  # 缺陷B（2026-12-15）：诊断走 stderr，stdout 只留 JSON 契约行
 }
 
 if (-not (Test-Path -LiteralPath $Path)) { Write-Output '{"error":"not found"}'; exit 2 }
@@ -26,10 +29,13 @@ try {
   $app.DisplayAlerts = $false
   $wb = $app.Workbooks.Open((Resolve-Path -LiteralPath $Path).Path, 0, $true)
   $null = $app.CalculateFullRebuild()
+  $par = Split-Path -Parent $Out
+  if ($par -and -not (Test-Path -LiteralPath $par)) { New-Item -ItemType Directory -Force -Path $par | Out-Null }
   if (Test-Path -LiteralPath $Out) { Remove-Item -LiteralPath $Out -Force }
   $wb.SaveAs($Out, 51)   # 51 = xlOpenXMLWorkbook (.xlsx)
   $wb.Close($false)
   $app.Quit()
+  if (-not (Test-Path -LiteralPath $Out)) { Write-Output '{"error":"saveas-miss：报成功但目标位置没有文件"}'; exit 4 }
   Write-Output ('{"ok":true,"out":' + (ConvertTo-Json $Out) + '}')
 } catch {
   Write-Output ('{"error":' + (ConvertTo-Json $_.Exception.Message) + '}')
