@@ -8,6 +8,8 @@ r"""docwk —— doc-work 的总入口（一个命令代替一串命令）。
 子命令：
   spec  IN.docx [-o spec.json] [--strict]        量规格（含版心/表宽/缩进/未识别计数）
   check IN.docx [--expect spec.json] [--strict]  一条命令打完不变式（+可选期望值比对）
+  fill IN.docx PACKS.json OUT.docx --packs --dry-run
+                                                 按变更包逐段替换（--packs 位序固定末尾；先 dry-run 再落笔）
   normalize IN.docx [--fix]                      查/修 OOXML 子元素定序
   render IN.docx --out 目录 [--pages 1,2] [--dpi 144]
                                                  Word 优先，COM 不可用自动降级 Kit（打印 CHANNEL=）
