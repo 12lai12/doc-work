@@ -479,8 +479,8 @@
      "python_docx"
     ]
    },
-   "origin": "2026-12-15 外部评测 P1-1：is_heading 的「第N章」一支因正则多拼右方括号而永不匹配（字符集还缺「十」），安全网对章式标题恒 PASS",
-   "desc": "章式标题缺大纲级别必须被抓出并判红",
+   "origin": "2026-12-15 外部评测 P1-1：is_heading 的「第N章」一支因正则多拼右方括号而永不匹配（字符集还缺「十」），安全网对章式标题恒 PASS。第五轮复测同格并入两笔反形态：「第 3 章」夹空格口径、代码段起章形不该吃判据（N4）",
+   "desc": "章式标题（含「第 3 章」夹空格变体）缺大纲级别必须被抓出并判红，代码段不误伤",
    "steps": [
     {
      "cmd": [
@@ -490,7 +490,7 @@
      "exit": 1,
      "contains": [
       "FAIL 标题缺 outlineLvl 处=0",
-      "实得 3"
+      "实得 4"
      ],
      "not": [
       "Traceback",
@@ -619,8 +619,8 @@
      "py_alt"
     ]
    },
-   "origin": "2026-12-15 外部评测 P1-4：捆绑优先只写在 docwk.ps1，SKILL.md 却让 python scripts/docwk.py 当主入口——裸系统 Python 上照文档跑 selftest 直接红",
-   "desc": "裸解释器：doctor 逐库报缺；selftest 经重解全绿；发现序自动换库齐的解释器（本格含 COM 探测，约 2-3 分钟）",
+   "origin": "2026-12-15 外部评测 P1-4：捆绑优先只写在 docwk.ps1，SKILL.md 却让 python scripts/docwk.py 当主入口——裸系统 Python 上照文档跑 selftest 直接红。第五轮复测把本格升为**重解路径的退码与引号判据**：旧写法走 os.execv，FAIL 样本经重解一律退 0、带空格路径被拆两段；防环标记被子进程继承还会让本格自己变红（同格裸起跑红、齐库直跑绿）",
+   "desc": "裸解释器：doctor 逐库报缺；selftest 经重解全绿；发现序换库齐的解释器；重解后 FAIL 仍退 1、带空格路径不被拆（本格含 COM 探测，约 2-3 分钟）",
    "steps": [
     {
      "cmd": [
@@ -675,6 +675,38 @@
      "not": [
       "Traceback",
       "No module named"
+     ]
+    }
+,
+    {
+     "cmd": [
+      "venvpy",
+      "docwk.py",
+      "check",
+      "{FIX}/chapter-outline.docx"
+     ],
+     "exit": 1,
+     "contains": [
+      "[PY]",
+      "FAIL 合计 1"
+     ],
+     "not": [
+      "Traceback"
+     ]
+    },
+    {
+     "cmd": [
+      "venvpy",
+      "docwk.py",
+      "check",
+      "{TMP}/chapter outline 不存在.docx"
+     ],
+     "exit": 2,
+     "contains": [
+      "chapter outline 不存在.docx"
+     ],
+     "not": [
+      "Traceback"
      ]
     }
    ]

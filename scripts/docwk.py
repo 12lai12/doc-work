@@ -110,7 +110,9 @@ def _ensure_interpreter():
     r"""直跑 docwk.py 时本解释器缺核心库 → 按候选序找一个齐库的重跑一次（外部评测 P1-4）。
     找不到就原样跑，让命令自己报缺库——绝不悄悄换解释器还不吭声。
     doctor / setup 不参与重解：前者要如实报「这台机器现在怎样」，后者要在用户点名的解释器上装库。"""
-    if os.environ.get('DOC_WORK_REEXEC') or os.environ.get('DOC_WORK_LIBS'):
+    # 标记只服务本进程一次，读到即摘：留在 os.environ 里会被子子孙孙继承（外部评测第五轮 N3——
+    # 名册的裸 venv 步骤靠的就是那次重解，标记传下去格子就自红）。
+    if os.environ.pop('DOC_WORK_REEXEC', None) or os.environ.get('DOC_WORK_LIBS'):
         return
     sub = sys.argv[1] if len(sys.argv) > 1 else ''
     if sub in ('', '-h', '--help', 'doctor', 'setup'):
@@ -135,11 +137,15 @@ def _ensure_interpreter():
         except Exception:
             continue
         if _has_core(c):
-            print('[PY] 本解释器缺核心库 %s → 换 %s 重跑（与启动器同口径；要固定解释器请设 DOC_WORK_PYTHON）' % (',' .join(missing), c))
+            print('[PY] 本解释器缺核心库 %s → 换 %s 重跑（与启动器同口径；设了 DOC_WORK_PYTHON 时只会走向它）' % (',' .join(missing), c))
             sys.stdout.flush()
-            os.environ['DOC_WORK_REEXEC'] = '1'
+            # 外部评测第五轮 N1/N2：Windows 上 os.execv 是另起进程而非替换映像——退码不回传
+            # （FAIL 被擦成 rc=0），argv 靠拼命令行串（「有 空格.docx」被拆两段，且仍退 0）。
+            # 改显式子进程：引号交给 subprocess、退码原样接回、标记只进这一个子进程的环境。
+            _env = dict(os.environ)
+            _env['DOC_WORK_REEXEC'] = '1'
             try:
-                os.execv(c, [c, os.path.abspath(__file__)] + sys.argv[1:])
+                sys.exit(subprocess.call([c, os.path.abspath(__file__)] + sys.argv[1:], env=_env))
             except Exception as ee:
                 print('[PY] 重解失败（%s），按原解释器继续' % ee)
             return
@@ -1108,16 +1114,33 @@ def cmd_quick(argv):
     sys.stderr.write('quick 现支持 .pdf（转 Word）与 .docx（探型）；其它格式回路由表走对应行\n')
     return 2
 
-def _venv_python(base_dir):
+def _venv_python():
     r"""裸解释器替身：从当前解释器开一个不带 site-packages 的 venv（--without-pip，秒级到十几秒）。
-    外部评测 P1-4 的机器形态就是「PATH 上的 python 是裸的」，名册要用它复现，建一次跨格复用。"""
-    d = os.path.join(base_dir, '_barevenv')
+    外部评测 P1-4 的机器形态就是「PATH 上的 python 是裸的」，名册要用它复现，建一次跨格复用。
+    两处修（第五轮复测附带观察）：
+      ① 落点挪出技能物化目录——落在 SKILL_DIR/_tmp 时插件升级整目录替换，会把跨格复用的 venv
+         拆成半成品，后续步骤挂在 rc=106 No pyvenv.cfg file；改系统临时目录并按技能目录取键，
+         免得多份副本（发布版/自用副本）互踩。
+      ② 复用前必须验活——旧写法只判 python.exe 在不在，坏 venv 会被直接交给下一步。"""
+    import hashlib
+    key = hashlib.md5(os.path.abspath(HERE).encode('utf-8')).hexdigest()[:8]
+    d = os.path.join(tempfile.gettempdir(), 'doc-work-regress', 'barevenv-' + key)
     exe = os.path.join(d, 'Scripts', 'python.exe') if os.name == 'nt' else os.path.join(d, 'bin', 'python')
-    if os.path.exists(exe):
+
+    def _alive():
+        if not (os.path.exists(exe) and os.path.exists(os.path.join(d, 'pyvenv.cfg'))):
+            return False
+        try:
+            return subprocess.run([exe, '-c', 'pass'], capture_output=True, timeout=120).returncode == 0
+        except Exception:
+            return False
+
+    if _alive():
         return exe
-    subprocess.run([PY, '-m', 'venv', '--without-pip', d], capture_output=True, timeout=600)
-    if not os.path.exists(exe):
-        raise RuntimeError('建裸 venv 失败（本机 python 不支持 venv 模块？）: ' + d)
+    shutil.rmtree(d, ignore_errors=True)
+    p = subprocess.run([PY, '-m', 'venv', '--without-pip', d], capture_output=True, timeout=600)
+    if not _alive():
+        raise RuntimeError('建裸 venv 失败（建完仍起不来）: %s ｜venv 回显: %s' % (d, (p.stderr or b'').decode('utf-8', 'ignore')[:200]))
     return exe
 
 
@@ -1191,7 +1214,7 @@ def cmd_regress(argv):
             elif c[0] == 'pyliteral':   # 绕过启动器直跑某脚本（字节码卫生格：验 docwk.py 自身的禁用位）
                 cmd2 = [PY, os.path.join(HERE, c[1])] + expand(list(c[2:]))
             elif c[0] == 'venvpy':     # 裸解释器替身：临时 venv 的 site-packages 是空的（外部评测 P1-4 的机器形态）
-                cmd2 = [_venv_python(tmp_root)] + [os.path.join(HERE, c[1])] + expand(list(c[2:]))   # 共享一个裸 venv，跨步骤复用
+                cmd2 = [_venv_python()] + [os.path.join(HERE, c[1])] + expand(list(c[2:]))   # 共享一个裸 venv，跨步骤复用
             elif c[0] == 'pwsh':
                 cmd2 = [PS_SHELL, '-NoProfile', '-File', os.path.join(HERE, c[1] + '.ps1')] + expand(list(c[2:]))
             else:

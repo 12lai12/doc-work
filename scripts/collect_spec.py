@@ -133,7 +133,7 @@ def is_heading(t):
     di = chr(0x4e00) + chr(0x4e8c) + chr(0x4e09) + chr(0x56db) + chr(0x4e94) + chr(0x516d) + chr(0x4e03) + chr(0x516b) + chr(0x4e5d) + chr(0x5341) + chr(0x767e)
     # 三支：第N章 / 第N节 / N.N。旧写法在「章」后多拼了一个右方括号，正则把它当字面量，
     # 于是第N章这一支永不匹配（2026-12-15 外部评测 P1-1：outline_missing 对章式标题恒为空）。
-    cn = "[" + di + "0-9]{1,3}"
+    cn = "[ ]?[" + di + "0-9]{1,3}[ ]?"   # 数字与「章/节」之间夹空格是排版变体（「第 3 章」），旧写法直接漏
     pat = ("^(?:" + chr(0x7b2c) + cn + chr(0x7ae0) + "|" +
            chr(0x7b2c) + cn + chr(0x8282) + "|[0-9]{1,2}\\.[0-9]{1,2})")
     return bool(re.match(pat, t))
@@ -388,6 +388,9 @@ def spec_of(path, strict=False):
     body_all = [r for r in rows if r["text"] and r["i"] not in used]
     code = [r for r in body_all if is_code(r["text"])]
     body = [r for r in body_all if not is_code(r["text"])]
+    # 代码段不是「漏了大纲级别的标题」：以章形态起头的代码行以前会被 outline_missing 计入
+    # （外部评测第五轮 N4，分水岭只是有没有显式字号）——判据偏严，但含代码示例的技术稿会无端吃红。
+    used |= set([r["i"] for r in code])
     z = zipfile.ZipFile(path)
     pf = []
     FIELD = re.compile("<w:instrText[^>]*>[^<]*\\bPAGE\\b")

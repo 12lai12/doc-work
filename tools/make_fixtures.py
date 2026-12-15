@@ -620,18 +620,23 @@ def build_heading_style(x, out):
 
 
 def build_chapter_outline(x, out):
-    r"""章式标题（第一章 / 第二章 / 第十章）写得像标题，却没带任何大纲级别。
+    r"""章式标题（第一章 / 第二章 / 第十章 / 第 3 章）写得像标题，却没带任何大纲级别。
 
     翻过的车（外部评测 P1-1）：is_heading 的「第N章」一支因正则多拼一个右方括号而永不匹配，
     于是 outline_missing 对章式标题恒为空，那条安全网永远 PASS。顺带旧字符集缺「十」，
-    「第十章」也漏。正确行为：outline_missing 抓到这些段，check 判 FAIL 并退 1。"""
+    「第十章」也漏。正确行为：outline_missing 抓到这些段，check 判 FAIL 并退 1。
+
+    两笔反形态（第五轮复测）：
+      ① 「第 3 章」——数字与「章」之间夹空格是排版变体，旧判据直接漏（N4 那节报告的口径边界）；
+      ② 以章形态起头的代码行（带显式字号）不该被算成缺级标题——第五轮 N4 的误伤面，
+         修完必须留在判据外面，所以这里把它做进样本，靠下面 make_fixtures 的自检钉住。"""
     doc = x.docx.Document()
     x.page_a4(doc)
-    for t in ("第一章 示例总述", "第二章 示例方法", "第十章 示例结果"):
+    for t in ("第一章 示例总述", "第二章 示例方法", "第十章 示例结果", "第 3 章 示例附则"):
         x.para(doc, t, size=16, ea="黑体", bold=True)
         x.para(doc, "该章正文为合成假信息，仅用于验证判据形态。", size=12, first_chars=200)
+    x.para(doc, "第一章 for i in range(n): x = f(i)", size=9, ea="宋体")
     doc.save(out)
-
 
 def build_order_violation(x, out):
     r"""pPr 子元素故意乱序：jc 排在 spacing 之前。
@@ -804,8 +809,9 @@ def verify(out, pymupdf, pypdf):
              lambda s: s["heading"]["l1"]["count"] == 0 and s["heading"]["style_only"] >= 3 and not s["outline_missing"],
              "l1 落空且 style_only 在场且章判据不误伤"),
             ("chapter-outline.docx",
-             lambda s: len(s["outline_missing"]) >= 3 and not s["heading"]["style_only"],
-             "章式标题全部进 outline_missing"),
+             lambda s: len(s["outline_missing"]) >= 4 and not s["heading"]["style_only"]
+             and not any("range" in str(v) for v in s["samples"]["outline_missing"]),
+             "章式标题（含夹空格变体）进 outline_missing，代码段不吃判据"),
             ("order-violation.docx",
              lambda s: len(s["ppr_order_bad"]) >= 2,
              "pPr 定序违规段在场"),
