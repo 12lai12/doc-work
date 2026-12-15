@@ -28,7 +28,7 @@ r"""docwk —— doc-work 的总入口（一个命令代替一串命令）。
   xlsx-recalc IN.xlsx OUT.xlsx                   用 Excel COM 重算并另存（修"公式无缓存/缓存过期"）
   images REF.docx -o 目录 [--min-px N]           抽图 + 图注对照
   selftest                                       用生成样本验证断言真的会咬人
-  lint                                           技能自身守门（= skill_lint.py）
+  lint [--skill 目录] [--scripts 目录] [--private]  技能自身守门（= skill_lint.py；参数原样透传）
   regress [--quick|--full] [--cell ID]             名册回归：历史翻车样本×判据矩阵（改 doc-work 必附输出）
   quick IN.pdf OUT.docx | quick IN.docx              轻档一键：判型→转换/探型→3 行收口（重任务禁用，见 §0 两档）
   setup [--core|--pdf]                 一键补依赖：--core 装核心档六包（含 pymupdf）；默认装 PDF 扩展档
@@ -844,7 +844,8 @@ def cmd_pptx_render(argv):
 
 
 def cmd_lint(argv):
-    rc, out, err = run_capture([PY, os.path.join(HERE, 'skill_lint.py')])
+    # 参数透传：自用副本的布局是「文档与脚本分两处」，不带 --skill/--scripts 就找不到 SKILL.md（实测 FileNotFoundError）
+    rc, out, err = run_capture([PY, os.path.join(HERE, 'skill_lint.py')] + list(argv))
     sys.stdout.write(out)
     sys.stderr.write(err)
     return rc
