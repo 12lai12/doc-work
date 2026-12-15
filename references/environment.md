@@ -4,7 +4,8 @@
 
 ## 解释器来源：先确认，别凭记忆填
 - 先确认 python 从哪来：**宿主捆绑解释器 / 系统 python / venv**，三选一记进本轮口径，别凭记忆填路径。（在 DSH 宿主里可用 `load_workspace_dependencies` 现取捆绑 python 与自带库版本，其他宿主用 `python -c "import sys; print(sys.executable)"` 自证。）
-- 脚本入口已固化优先级：`python scripts/docwk.py …`；Windows 上 `python` 不在 PATH 时 `pwsh -File scripts/docwk.ps1 …` 按 `DOC_WORK_PYTHON` → 宿主捆绑解释器 → PATH 找。也可用环境变量直接钉死：`DOC_WORK_PYTHON=<解释器绝对路径>`。
+- 脚本入口已固化优先级：`python scripts/docwk.py …`；Windows 上 `python` 不在 PATH 时走启动器——机器有 `pwsh` 用 `pwsh -File scripts/docwk.ps1 …`，只有 5.1 就用 `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\docwk.ps1 …`（客户端 5.1 默认 Restricted，裸 `-File` 会被执行策略拦），按 `DOC_WORK_PYTHON` → 宿主捆绑解释器 → PATH 找。也可用环境变量直接钉死：`DOC_WORK_PYTHON=<解释器绝对路径>`。
+- **子脚本不用你操心策略（v0.1.10 起）**：`docwk.py`/`pptx_check.py`/`xlsx_check.py` 起 PowerShell 一律带 `-ExecutionPolicy Bypass`，壳解析统一为 `pwsh → powershell → %SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe`；`doctor` 的 `SHELL` 行打印本轮用的壳与无旁路策略，被组策略（MachinePolicy）锁死的机器 setup 会点名这条而不是误报网络。
 - **两条入口同一个解释器口径（v0.1.7 起）**：直跑 `docwk.py` 时本解释器缺核心库（docx/pptx/openpyxl/pypdf），会按上面同一候选序找一个齐库解释器重跑一次并打 `[PY]` 行；一台机器都没有齐库解释器时才原样跑并报缺库。`DOC_WORK_LIBS` 视为「你在自己管依赖」，不重解；`DOC_WORK_PYTHON` **不是关掉重解**，它只是把候选序第一位换成它——当前解释器缺库时仍会打 `[PY]` 走向它。`doctor` 不重解（它要如实报当前解释器）；`PYLIBS` 行现在逐库实测，不再只报库目录。
 - 找不到某工具先怀疑是宿主实现换了名字或方式，别急着重试、别急着安装。
 

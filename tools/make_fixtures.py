@@ -626,16 +626,28 @@ def build_chapter_outline(x, out):
     于是 outline_missing 对章式标题恒为空，那条安全网永远 PASS。顺带旧字符集缺「十」，
     「第十章」也漏。正确行为：outline_missing 抓到这些段，check 判 FAIL 并退 1。
 
-    两笔反形态（第五轮复测）：
+    四笔反形态（第五轮两笔 + 第六轮复测两笔）：
       ① 「第 3 章」——数字与「章」之间夹空格是排版变体，旧判据直接漏（N4 那节报告的口径边界）；
-      ② 以章形态起头的代码行（带显式字号）不该被算成缺级标题——第五轮 N4 的误伤面，
-         修完必须留在判据外面，所以这里把它做进样本，靠下面 make_fixtures 的自检钉住。"""
+      ② 以章形态起头的代码行（带显式字号）不该被算成缺级标题——第五轮 N4 的误伤面；
+      ③ R1：汉字≥6 的终端行（Consolas + 段底纹）——内容闸放行不成代码，旧口径会被误计缺级；
+         修后必须走格式判据排除，outline_missing 仍是 4；
+      ④ R2：靠样式继承字号的章形标题（run 不写 sz）——判红不覆盖它，必须落 outline_inherited 计数。"""
     doc = x.docx.Document()
     x.page_a4(doc)
     for t in ("第一章 示例总述", "第二章 示例方法", "第十章 示例结果", "第 3 章 示例附则"):
         x.para(doc, t, size=16, ea="黑体", bold=True)
         x.para(doc, "该章正文为合成假信息，仅用于验证判据形态。", size=12, first_chars=200)
     x.para(doc, "第一章 for i in range(n): x = f(i)", size=9, ea="宋体")
+    # ③ R1 活样本形态：一句终端提示语，汉字远超 6 个、章形态起头，代码块格式（等宽+底纹）
+    p3 = x.para(doc, "第一章 运行 python main.py 后窗口即关闭，详见输出末尾的退出码", size=9, ea="宋体")
+    p3.runs[0].font.name = "Consolas"          # 顺带把 ascii/hAnsi 写成 Consolas
+    rf = p3.runs[0]._element.get_or_add_rPr().find(x.qn("w:rFonts"))
+    rf.set(x.qn("w:ascii"), "Consolas"); rf.set(x.qn("w:hAnsi"), "Consolas")
+    ins(p3._p.get_or_add_pPr(), x.el("shd", val="clear", color="auto", fill="F2F2F2"), _ord())
+    # ④ R2 活样本形态：章形标题但 run 不写显式字号（靠样式继承）
+    p4 = doc.add_paragraph("第五章 样式继承字号的章题")
+    p4.runs[0].font.bold = True
+    p4.runs[0]._element.get_or_add_rPr().get_or_add_rFonts().set(x.qn("w:eastAsia"), "黑体")
     doc.save(out)
 
 def build_order_violation(x, out):
@@ -809,9 +821,11 @@ def verify(out, pymupdf, pypdf):
              lambda s: s["heading"]["l1"]["count"] == 0 and s["heading"]["style_only"] >= 3 and not s["outline_missing"],
              "l1 落空且 style_only 在场且章判据不误伤"),
             ("chapter-outline.docx",
-             lambda s: len(s["outline_missing"]) >= 4 and not s["heading"]["style_only"]
-             and not any("range" in str(v) for v in s["samples"]["outline_missing"]),
-             "章式标题（含夹空格变体）进 outline_missing，代码段不吃判据"),
+             lambda s: len(s["outline_missing"]) == 4 and not s["heading"]["style_only"]
+             and not any("range" in str(v) for v in s["samples"]["outline_missing"])
+             and not any("窗口即关闭" in str(v) for v in s["samples"]["outline_missing"])
+             and len(s.get("outline_inherited") or []) == 1,
+             "章式标题（含夹空格变体）恰好 4 段进 outline_missing；多汉字代码行走格式判据排除（R1）；样式继承字号章题落 outline_inherited=1（R2）"),
             ("order-violation.docx",
              lambda s: len(s["ppr_order_bad"]) >= 2,
              "pPr 定序违规段在场"),
@@ -823,9 +837,10 @@ def verify(out, pymupdf, pypdf):
             try:
                 sp = collect_spec.spec_of(fp)
                 say("样本形态 " + nm + " " + desc, fn_chk(sp),
-                    "l1=%s style_only=%s outline_missing=%s 乱序=%s" % (
+                    "l1=%s style_only=%s outline_missing=%s inherited=%s 乱序=%s" % (
                     sp["heading"]["l1"]["count"], sp["heading"]["style_only"],
-                    len(sp["outline_missing"]), len(sp["ppr_order_bad"])))
+                    len(sp["outline_missing"]), len(sp.get("outline_inherited") or []),
+                    len(sp["ppr_order_bad"])))
             except Exception as se:
                 say("样本形态 " + nm, False, "回读异常 %s" % se)
         fc = os.path.join(out, "fill-cjk.docx")

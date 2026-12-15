@@ -74,7 +74,23 @@ if os.environ.get('USERPROFILE'):
 NODE_CANDIDATES.append(shutil.which('node'))
 
 
-PS_SHELL = shutil.which('pwsh') or shutil.which('powershell') or 'pwsh'   # 只有 5.1 的机器别硬要求 pwsh
+def _ps_shell():
+    r"""PowerShell 启动器解析：pwsh → powershell → SystemRoot 固定路径 → 'pwsh'。
+    最后一级兜底是给「PATH 被剥空」的合成/恶劣环境用的（名册判据会模拟这种形态）：
+    5.1 一定在 System32 下，找不到才算没壳。"""
+    s = shutil.which('pwsh') or shutil.which('powershell')
+    if s:
+        return s
+    sr = os.environ.get('SystemRoot')
+    q = os.path.join(sr, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe') if sr else None
+    return q if q and os.path.exists(q) else 'pwsh'
+
+
+PS_SHELL = _ps_shell()   # 只有 5.1 的机器别硬要求 pwsh
+# 子进程统一头（2026-12-15 装机实测 P1-1）：Windows 客户端 5.1 执行策略默认 Restricted，
+# `-File` 起的子脚本一律被拦（running scripts is disabled），render/setup/selftest 全线假失败，
+# 且 setup 把拦截误诊成网络。进程级 Bypass 是客户端合法常规做法，被组策略锁死时 setup 另有归因。
+PS_HEAD = [PS_SHELL, '-NoProfile', '-ExecutionPolicy', 'Bypass']
 
 # 解释器候选，与启动器 docwk.ps1 同序（2026-12-15 外部评测 P1-4：口径不能只写在 .ps1 里）：
 # DOC_WORK_PYTHON → 宿主捆绑 runtime → PATH。捆绑 runtime 预装核心库，PATH 上的系统 python 常是裸的。
@@ -282,7 +298,7 @@ def _has_word_com():
         try:
             # 起进程前先收拾无主窗口的 Word 僵尸（本机实测积到 6 个时，新起的 COM 实例会挂到超时——
             # 名册因此偶发「缺能力 word」假 SKIP）。有窗口的一个不碰。
-            rc, out, err = run_capture([PS_SHELL, '-NoProfile', '-Command',
+            rc, out, err = run_capture(PS_HEAD + ['-Command',
                                         '@(Get-Process WINWORD -EA SilentlyContinue | Where-Object { [string]::IsNullOrWhiteSpace($_.MainWindowTitle) -or ($_.MainWindowTitle -match "^(?i)(Microsoft )?(Word|Excel|PowerPoint)$") }) | Stop-Process -Force; Start-Sleep -Milliseconds 400;'
                                         + 'try{$w=New-Object -ComObject Word.Application;$v=$w.Version;$w.Quit();'
                                         '[System.Runtime.InteropServices.Marshal]::ReleaseComObject($w)|Out-Null;'
@@ -501,7 +517,7 @@ def _selftest_xlsx(tmp):
     out.append(('Excel 未重算被判红', rc_before == 1 and '公式都有缓存值' in buf.getvalue()))
     # 用 COM 重算；拿不到就跳过（受限沙箱）
     try:
-        rc, o, e = run_capture([PS_SHELL, '-NoProfile', '-File', os.path.join(HERE, 'xlsx_recalc.ps1'),
+        rc, o, e = run_capture(PS_HEAD + ['-File', os.path.join(HERE, 'xlsx_recalc.ps1'),
                                 '-Path', p, '-Out', p.replace('.xlsx', '_rc.xlsx')], timeout=300)
         if rc == 0:
             buf2 = io.StringIO()
@@ -557,6 +573,13 @@ def cmd_check(argv):
         rows.append(('WARN', '标题只带样式名 %d 段' % hd['style_only'],
                      'l1 计数为 0 是因为没写 w:outlineLvl（样式名 %s）；这类稿子按样式名核对标题，或给标题段补 outlineLvl 再跑 spec' %
                      (', '.join((hd.get('style_names') or [])[:3]))))
+    oin = got.get('outline_inherited') or []
+    if oin:
+        # R2（第六轮复测）：样式继承字号的章形标题不落 outline_missing 判红面，也不能静默漏——
+        # 单列 WARN 出声；判正文还是判标题由人定，改法给足。
+        rows.append(('WARN', '章形标题靠样式继承字号 %d 段' % len(oin),
+                     '形态像「第N章/第N节/N.N」且无大纲级别，但没写显式字号，判红口径（显式字号）覆盖不到；' +
+                     '确认是标题就补 w:outlineLvl，确认是正文可忽略'))
     if lay.get('heading_with_indent'):
         rows.append(('NOTE', '标题带首行缩进 %d 处' % lay['heading_with_indent'], '多为模板惯例，按既有文件口径判'))
     for c in (lay.get('ind_conflict') or [])[:3]:
@@ -591,6 +614,33 @@ def cmd_normalize(argv):
     return rc
 
 
+def _reap_word_pids(pidfile):
+    r"""Word 渲图超时后的精确收尾（装机实测 P1-3 次生问题）：
+    只收拾本次启动、且无主窗口/仅应用壳窗口的 WINWORD——判据与三个 ps1 的 Stop-GhostOfficeProcess
+    对齐：真开着文档的窗口标题必带「 - 」，一个不碰。回执文件读不到就什么都不杀。"""
+    try:
+        pids = [x.strip() for x in open(pidfile, encoding='utf-8').read().split(',') if x.strip().isdigit()]
+    except OSError:
+        pids = []
+    try:
+        os.remove(pidfile)
+    except OSError:
+        pass
+    if not pids:
+        return
+    flt = ("$_.Id -in @(" + ','.join(pids) + ") -and ([string]::IsNullOrWhiteSpace($_.MainWindowTitle) " +
+           "-or ($_.MainWindowTitle -notmatch ' - ' -and $_.MainWindowTitle -match " +
+           "'^(?i)(Microsoft )?(Word|Excel|PowerPoint)$'))"),
+    try:
+        run_capture(PS_HEAD + ['-Command',
+                    '$ws=@(Get-Process WINWORD -EA SilentlyContinue | Where-Object {' + flt + '});' +
+                    'if($ws){$ws|Stop-Process -Force -EA SilentlyContinue;' +
+                    '[Console]::Error.WriteLine("REAP_BY_PID="+$ws.Count)}else{[Console]::Error.WriteLine("REAP_BY_PID=0")}'],
+                    timeout=60)
+    except Exception:
+        pass
+
+
 def cmd_render(argv):
     src = _need(argv[0])
     out = argv[argv.index('--out') + 1] if '--out' in argv else None
@@ -612,11 +662,21 @@ def cmd_render(argv):
     if os.environ.get('DOCWK_FORCE_KIT') == '1':
         rc, o, e = 4, '', ''      # 自检/受限沙箱可用：跳过 Word，直接验降级通道
     else:
-        rc, o, e = run_capture([PS_SHELL, '-NoProfile', '-File', ps1, '-Path', src, '-Pages', pages, '-OutDir', out,
-                                  '-PyExe', PY], timeout=300)
+        # 超时收尾归调用方管（装机实测 P1-3）：300s 到点杀的是 powershell，ps1 的 finally 来不及跑，
+        # 遗留的无窗口 WINWORD 下次会被当幽灵收拾——若那是用户自己开着的 Word 就闯祸了。
+        # 现由脚本把本次新起 WINWORD 的 PID 写进回执文件，超时后按 PID 精确收尾，有窗口的一律不碰。
+        pidfile = os.path.join(_scratch_root(), 'docwk_wordpid_%d.txt' % os.getpid())
+        try:
+            rc, o, e = run_capture(PS_HEAD + ['-File', ps1, '-Path', src, '-Pages', pages, '-OutDir', out,
+                                      '-PyExe', PY, '-PidFile', pidfile], timeout=300)
+        except subprocess.TimeoutExpired:
+            _reap_word_pids(pidfile)
+            sys.stderr.write('WORD_TIMEOUT=300s：Word 出图超时，已按本次 PID 回执精确收尾（有窗口＝你在用，绝不代关）。'
+                             '分步耗时见上面 T_OPEN/T_REPAG/T_EXPORT 行；再跑可设 DOCWK_FORCE_KIT=1 直接走降级链。\n')
+            rc, o, e = 4, '', ''
         sys.stdout.write(o)
         if e:
-            sys.stderr.write(e)   # 诊断（GHOST_CLEAN 等）走 stderr，也得让用户看见（外部评测 P1-3）
+            sys.stderr.write(e)   # 诊断（GHOST_CLEAN / T_* 等）走 stderr，也得让用户看见（外部评测 P1-3）
         if rc == 0:
             print('CHANNEL=word')
             return 0
@@ -765,7 +825,7 @@ def _has_excel_com():
     ok = False
     if os.name == 'nt':
         try:
-            rc, out, err = run_capture([PS_SHELL, '-NoProfile', '-Command',
+            rc, out, err = run_capture(PS_HEAD + ['-Command',
                                         '@(Get-Process EXCEL -EA SilentlyContinue | Where-Object { [string]::IsNullOrWhiteSpace($_.MainWindowTitle) -or ($_.MainWindowTitle -match "^(?i)(Microsoft )?(Word|Excel|PowerPoint)$") }) | Stop-Process -Force; Start-Sleep -Milliseconds 400;'
                                         + 'try{$x=New-Object -ComObject Excel.Application;$v=$x.Version;$x.Quit();'
                                         '[System.Runtime.InteropServices.Marshal]::ReleaseComObject($x)|Out-Null;'
@@ -784,7 +844,7 @@ def _has_ppt_com():
     ok = False
     if os.name == 'nt':
         try:
-            rc, out, err = run_capture([PS_SHELL, '-NoProfile', '-Command',
+            rc, out, err = run_capture(PS_HEAD + ['-Command',
                                         '@(Get-Process POWERPNT -EA SilentlyContinue | Where-Object { [string]::IsNullOrWhiteSpace($_.MainWindowTitle) -or ($_.MainWindowTitle -match "^(?i)(Microsoft )?(Word|Excel|PowerPoint)$") }) | Stop-Process -Force; Start-Sleep -Milliseconds 400;'
                                         + 'try{$p=New-Object -ComObject PowerPoint.Application;$v=$p.Version;$p.Quit();'
                                         '[System.Runtime.InteropServices.Marshal]::ReleaseComObject($p)|Out-Null;'
@@ -795,6 +855,37 @@ def _has_ppt_com():
     _CAPS['ppt'] = ok
     return ok
 
+
+def _identity():
+    r'''这入口属于哪一侧——只看脚本自身路径与目录内容，不看 cwd。
+
+    四种形态：stamp(插件材料化到用户技能根的副本) / node_modules(直跑安装副本) /
+    git(仓库工作副本，发布或开发用) / plain(普通目录副本)。判据是戳文件在不在，
+    不是目录名——多份同名副本时，这是盘上唯一带下发来源的标记。'''
+    stamp = os.path.join(SKILL_DIR, '.dsh-plugin-stamp.json')
+    if os.path.exists(stamp):
+        return 'stamp(插件材料化副本)', stamp
+    low = HERE.replace(os.sep, '/')
+    if '/node_modules/' in low:
+        return 'node_modules(安装副本直跑)', ''
+    for d in (SKILL_DIR, os.path.normpath(os.path.join(SKILL_DIR, '..'))):
+        if os.path.isdir(os.path.join(d, '.git')):
+            return 'git(仓库工作副本)', ''
+    return 'plain(普通副本)', ''
+
+
+def _stamp_note(stamp):
+    '''插件材料化戳的可读摘要；无戳即本机自建副本。'''
+    if not stamp or not os.path.exists(stamp):
+        return 'none（非插件下发，本机自建副本）'
+    try:
+        st = json.load(open(stamp, encoding='utf-8'))
+    except Exception as e:
+        return '有但读不出：%s' % str(e)[:60]
+    return 'plugin=%s v=%s srcHash=%s 材料化=%s' % (st.get('plugin', '?'),
+                                                   st.get('pluginVersion', '?'),
+                                                   str(st.get('srcHash', ''))[:8],
+                                                   str(st.get('materializedAt', ''))[:19])
 
 def cmd_doctor(argv):
     """一次性把「这个会话能用哪条通道」测出来——文档说不清，因为沙箱模式每次都可能不同。"""
@@ -809,7 +900,7 @@ def cmd_doctor(argv):
     # 旧写法无条件杀掉所有 WINWORD，等于替用户关掉他正编辑到一半的 Word 文档；
     # word_measure.ps1 / pptx_measure.ps1 早有「有窗口＝你在用，绝不代你关」的规矩，此处对齐（顺带： blanket kill 之后紧跟的 COM 起进程常抛 80080005，名册会被误判缺能力）。
     try:
-        rc, out, err = run_capture([PS_SHELL, '-NoProfile', '-Command',
+        rc, out, err = run_capture(PS_HEAD + ['-Command',
                                     '$ErrorActionPreference="Stop"; @(Get-Process WINWORD -EA SilentlyContinue | Where-Object { [string]::IsNullOrWhiteSpace($_.MainWindowTitle) -or ($_.MainWindowTitle -match "^(?i)(Microsoft )?(Word|Excel|PowerPoint)$") }) | Stop-Process -Force;'
                                     'try{$w=New-Object -ComObject Word.Application;$v=$w.Version;$w.Quit();'
                                     '[System.Runtime.InteropServices.Marshal]::ReleaseComObject($w)|Out-Null;'
@@ -823,6 +914,24 @@ def cmd_doctor(argv):
     res['pdf_libs'] = [m for m in ('pymupdf', 'pdf2docx', 'pypdf', 'rapidocr') if _cap(m)]
     # PYLIBS 以前只报库目录、不验库在不在，裸解释器被静默放行到 selftest 才炸（外部评测 P1-4 附带）
     res['py_core'] = {m: bool(_cap(m)) for m in CORE_MODULES + ('pymupdf',)}
+    kind, stamp_path = _identity()
+    print('TREE     = %s | SKILL_DIR=%s | 脚本=%s' % (kind, SKILL_DIR, HERE))
+    print('STAMP    = ' + _stamp_note(stamp_path))
+    mfp = os.path.join(HERE, 'regress_manifest.json')
+    try:
+        print('MANIFEST = %s | 格=%d' % (mfp, len(json.load(open(mfp, encoding='utf-8')).get('cells', []))))
+    except Exception as e:
+        print('MANIFEST = 读不到（%s）' % str(e)[:60])
+    # 装机实测 P2-2：壳与策略、Excel 三件事以前无处可查——P1-1/P1-2 的根因本可在开局 30 秒被点名。
+    try:
+        rc, o2, e2 = run_capture(PS_HEAD + ['-Command', 'Get-ExecutionPolicy'], timeout=60)
+        pol = (o2 or '').strip().splitlines()[-1].strip() if (o2 or '').strip() else 'unknown'
+    except Exception:
+        pol = 'unknown'
+    print('SHELL    = %s | 无旁路策略=%s（本技能起子脚本一律自带 -ExecutionPolicy Bypass，Restricted 也放行）' % (PS_SHELL, pol))
+    res['excel_com'] = 'ok' if _cap('excel') else 'blocked'
+    print('EXCEL_COM= ' + res['excel_com'] + ('（xlsx-recalc／缓存过期两条判据靠它）' if res['excel_com'] == 'ok'
+                                             else '（缺 Excel 或沙箱受限：重算与缓存时效不验，selftest 对应项会跳过）'))
     print('WORD_COM = ' + res['word_com'])
     res['ppt_com'] = 'ok' if _has_ppt_com() else 'blocked'
     print('PPT_COM  = ' + res['ppt_com'] + ('（pptx-check 的溢出/越界两条靠它）' if res['ppt_com'] == 'ok' else '（缺 PowerPoint 或沙箱受限：pptx-check 只出结构断言）'))
@@ -832,7 +941,8 @@ def cmd_doctor(argv):
     print('PYLIBS   = ' + (libs or '解释器 site-packages（%s）' % (sys.executable or '?')) + ' | 逐库: ' +
           ' '.join('%s=%s' % (m, 'ok' if v else 'MISS') for m, v in res['py_core'].items()))
     if _lack:
-        print('         本解释器缺 %s：跑 docwk.py setup 一键补；或走启动器 pwsh -File scripts/docwk.ps1 <子命令>（捆绑解释器优先，核心库齐）' % ','.join(_lack))
+        _cons = '（连带：pymupdf 缺＝Word 不可用时 render 出不了图、pdf/ocr 链退 3）' if 'pymupdf' in _lack else ''
+        print('         本解释器缺 %s：跑 docwk.py setup --core 补齐（捆绑解释器初装也缺 pymupdf，补一次即齐）；'               '或走启动器 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/docwk.ps1 <子命令>'               '（捆绑解释器优先，补齐后核心库齐）%s' % (','.join(_lack), _cons))
     print('PDFLIBS  = ' + (', '.join(res['pdf_libs']) or 'none（pymupdf 属核心档：render 出图、pdf/ocr/pdf2docx 都靠它——一键补: docwk.py setup）'))
     best = 'Word（版式/页码以它为准）' if res['word_com'].startswith('ok') else ('Kit' if (node and kit) else ('LibreOffice' if soff else 'none'))
     print('建议通道 = ' + best + ('' if best == 'none' else '（判版式用 render，页码用 toc-from-pdf）'))
@@ -943,7 +1053,7 @@ def cmd_xlsx_recalc(argv):
         return 2
     src = _need(argv[0])
     dst = os.path.abspath(argv[1])  # 缺陷A（2026-12-15 外部验收）：相对路径会被 Excel COM 按它自己的工作目录解析——入口先归一，ps1 内还有双保险
-    rc, out, err = run_capture([PS_SHELL, '-NoProfile', '-File', os.path.join(HERE, 'xlsx_recalc.ps1'),
+    rc, out, err = run_capture(PS_HEAD + ['-File', os.path.join(HERE, 'xlsx_recalc.ps1'),
                                 '-Path', src, '-Out', dst], timeout=300)
     sys.stdout.write(out)
     sys.stderr.write(err)
@@ -957,14 +1067,21 @@ def cmd_xlsx_recalc(argv):
 def cmd_setup(argv):
     """一键补依赖：--core 装核心档六包（含 pymupdf）；默认装 PDF 扩展档。转调 setup_pdf.ps1（先探现成库，齐即跳过下载）。"""
     ps = os.path.join(HERE, 'setup_pdf.ps1')
-    cmd = [PS_SHELL, '-NoProfile', '-File', ps]
+    cmd = PS_HEAD + ['-File', ps]
     if argv and argv[0] == '--core':
         cmd += ['-Core']
     rc, out, err = run_capture(cmd, timeout=1800)
     sys.stdout.write(out)
     sys.stderr.write(err)
     if rc != 0:
-        sys.stderr.write('SETUP_FAIL rc=%s——三源皆败多为网络/代理；退路是按 requirements.txt / requirements-pdf.txt 手工 pip\n' % rc)
+        blob = ((err or '') + (out or '')).lower()
+        if 'running scripts is disabled' in blob:
+            # 装机实测 P1-1：策略拦截曾被误诊成「三源皆败多为网络」——一条请求都没发。
+            # 本版本子脚本已一律自带 Bypass，仍被拦说明是组策略（MachinePolicy）锁死，进程级参数也压不过它。
+            sys.stderr.write('SETUP_FAIL rc=%s——PowerShell 执行策略被组策略锁死（running scripts is disabled），不是网络问题。'
+                             '退路：查 Set-ExecutionPolicy -Scope AllUsersMachine 是否被锁定，或按 requirements.txt / requirements-pdf.txt 用 python -m pip 手工补。\n' % rc)
+        else:
+            sys.stderr.write('SETUP_FAIL rc=%s——三源皆败多为网络/代理；退路是按 requirements.txt / requirements-pdf.txt 手工 pip\n' % rc)
     return rc
 
 
@@ -1240,7 +1357,7 @@ def cmd_regress(argv):
             elif c[0] == 'venvpy':     # 裸解释器替身：临时 venv 的 site-packages 是空的（外部评测 P1-4 的机器形态）
                 cmd2 = [_venv_python()] + [os.path.join(HERE, c[1])] + expand(list(c[2:]))   # 共享一个裸 venv，跨步骤复用
             elif c[0] == 'pwsh':
-                cmd2 = [PS_SHELL, '-NoProfile', '-File', os.path.join(HERE, c[1] + '.ps1')] + expand(list(c[2:]))
+                cmd2 = PS_HEAD + ['-File', os.path.join(HERE, c[1] + '.ps1')] + expand(list(c[2:]))
             else:
                 cmd2 = [PY, os.path.join(HERE, 'docwk.py')] + expand(list(c))
             step_cwd = expand(st['cwd']) if st.get('cwd') else None   # 步骤级 cwd（缺陷 A 的相对路径判据格要用）
@@ -1397,8 +1514,8 @@ if __name__ == '__main__':
     except ModuleNotFoundError as e:
         # 缺库不是脚本 bug，别把人往「记未修项」上带（外部评测 P1-4 附带：裸解释器一路撞墙才知道）
         if e.name in CORE_MODULES:
-            sys.stderr.write('缺库 %s（本解释器 %s 没有它）。两条修路：docwk.py setup 一键补依赖；'
-                             '或改用启动器 pwsh -File scripts/docwk.ps1 <子命令>（捆绑解释器优先，核心库齐）。\n'
+            sys.stderr.write('缺库 %s（本解释器 %s 没有它）。两条修路：docwk.py setup --core 一键补依赖（补一次即齐）；'
+                             '或改用启动器 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/docwk.ps1 <子命令>（捆绑解释器优先）。\n'
                              % (e.name, sys.executable))
             sys.exit(2)
         sys.stderr.write('缺模块 %s: %s\n' % (e.name, e))

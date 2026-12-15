@@ -2,7 +2,34 @@
 
 遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与语义化版本。
 
-## 未发布
+## v0.1.10 - 2026-12-15
+
+按第六份外部复测报告（v0.1.9 复测：N1–N5 全收，残留两条判据口径）与 v0.1.7 装机实测报告
+（其通道层 P1-1/P1-2/P1-3 经核实在 v0.1.9 里一条未动——复测报告只回归了旧四条，没覆盖这批）落实。
+本轮原则照 §5 纪律：新开执行路径必在同格带判据，不另开靶面。
+
+### 新增
+
+- **`doctor` 自证入口身份（`TREE` / `STAMP` / `MANIFEST` 三行）**：同名副本可以逐字节一模一样——自用目录、插件材料化到 `~/.dsh/skills/doc-work`、`node_modules` 安装副本、仓库工作副本，名字都叫 doc-work，跑错一侧只会**静默**换掉名册与依赖口径（外部表现是"明明本机有依赖却重下一整套"）。`TREE` 按脚本自身路径与目录内容判形：`stamp(插件材料化副本)` / `node_modules(安装副本直跑)` / `git(仓库工作副本)` / `plain(普通副本)`；`STAMP` 读材料化戳（有戳即插件下发，打 plugin／版本／srcHash／时间，无戳即本机自建）；`MANIFEST` 打名册绝对路径与格数——两侧格数不同，顺带指出这轮用的是谁的判据。名册加 `doctor-identity` 格守三行齐。
+- **名册补形**：`pptx-com-rows` 加第二步「剥掉 PATH 复跑 pptx-check」——P1-2 那类壳硬编码从此在同格有硬判据（含 `[WinError 2]` 即红）；`chapter-outline` 格扩成四笔反形态（夹空格 / 章形代码行 / 多汉字终端行 / 样式继承字号章题），R1/R2 钉进既合格；`doctor-identity` 补 `requires.caps` 并加 `SHELL`/`EXCEL_COM` 断言。
+
+### 修复
+
+- **`setup_probe.py` 的 `import docwk` 在 `scripts/` 落 `.pyc`**：跑过一次预检（`docwk.py setup` 内部即调它）之后，**下一轮** `lint` 与名册 `pycache-hygiene` 判红——红因在上一轮的探针，不在被测格，现场极易误读成"刚才的改动引入了污染"（本机为此多跑一轮全量才定位）。修法：`import` 之前置 `sys.dont_write_bytecode = True`。名册加 `probe-hygiene` 格（`pyliteral` 直跑预检＋`no_pycache` 断言；缺核心库的机器按 `requires.caps` 自动 SKIP，不判红）。
+- **子进程 `.ps1` 全被默认执行策略拦死（装机报告 P1-1，本轮最重）**：Windows 客户端 5.1 默认 Restricted，而 docwk.py 的 10 余处 `[PS_SHELL, '-NoProfile', '-File', …]` 一个旁路都没带——render/setup/selftest 全线假失败，setup 还把拦截误报成「三源皆败多为网络」。现统一走 `PS_HEAD = [PS_SHELL, '-NoProfile', '-ExecutionPolicy', 'Bypass']`；进程级旁路可被组策略（MachinePolicy）压住，那种机器上 setup 改为点名「执行策略被锁死」而非网络。doctor 补 `SHELL`（本轮用的壳与无旁路策略）与 `EXCEL_COM` 两行（装机报告 P2-2：这两类根因本应开局 30 秒被点名）。
+- **壳解析统一三级兜底（装机报告 P1-2）**：`pwsh → powershell → %SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe`。`pptx_check.py` 曾硬编码 `'pwsh'`（全仓唯一没兜底的一处），无 pwsh 机器上「文字溢出/形状越界」两条旗舰判据整轮静默失效——v0.1.7 修「诊断行吞断言」修的是消费端，启动器名字死在装机首日。现与 xlsx_check 同口径，名册 pptx-com-rows 格第二步专验此事。
+- **Word 渲图超时的孤儿进程（装机报告 P1-3）**：旧链路 300s 到点杀的是 powershell，ps1 的 finally 来不及跑，遗留无窗口 WINWORD——下次 render 起手把它当幽灵收拾，误杀风险在用户这边。现 `word_pagepng.ps1` New-Object 前拍 PID 快照、把本次新起实例写进 `-PidFile` 回执，Open 前置 `AutomationSecurity=3`（带宏文档的模态框是挂到超时的常见成因），分步耗时 `T_OPEN/T_REPAG/T_EXPORT` 走 stderr；docwk.py 侧 `TimeoutExpired` 后按回执 PID 精确收尾（判据与三个 ps1 的「有窗口＝你在用，绝不代关」对齐），再落降级链。
+- **R1：多汉字代码行被计缺级标题（第六轮残留①，误红向）**：N4 的排除只走 `is_code` 内容判据，而它第一道闸是「汉字≥6 不判代码」——带中文说明、章形态起头的终端行照旧吃红（评测者自己的报告就是活样本）。现 `m()` 采集格式信号 `codefmt`：段 `w:shd` 实底纹或 run 的 `w:ascii/w:hAnsi` 命中常用等宽字体名（Consolas/Courier/Menlo/JetBrains Mono…）任一即代码形态，与汉字数无关；`spec_of` 的代码段＝内容闸 or 格式判据。**排除代码段自此不再单靠内容判据。**
+- **R2：样式继承字号的章题整批漏检（第六轮残留②，漏检向）**：`outline_missing` 的判红闸挂着「run 有显式字号」，而真实稿子标题常只在样式里定义字号——这类段缺 outlineLvl 时零出声。与 R1 同一门槛的两面，一并收：新增 `outline_inherited` 计数（形态命中＋无级别＋无显式字号），check 打 `WARN 章形标题靠样式继承字号 N 段` 并给改法。**不判红**：误红代价高于出声，判红要等格式排除面铺够再议。
+- **入口建议语与现实不符（装机报告 P2-3）**：doctor 缺库行与缺库异常都在推荐 `pwsh -File scripts/docwk.ps1`（只有 5.1 的机器没有 pwsh）并称「捆绑解释器核心库齐」（捆绑初装缺 pymupdf）。现改推 `powershell -NoProfile -ExecutionPolicy Bypass -File …` 等价命令，措辞改「跑 setup --core 补一次即齐」，缺 pymupdf 时点名连带后果（render 无 Word 出不了图、pdf/ocr 链退 3）；SKILL §1 与 environment.md 同口径收口。
+- **lint 索引自漂一格（装机报告 P3）**：`n_scripts` 跳过 docx_helpers 与 skill_lint 两个自维护件，`indexed` 只跳前者，打出 `scripts=25 indexed=26` 的口径差。两处统一同跳，索引口径自此对齐。
+
+### 已知代价
+
+- Bypass 只压得过用户态默认策略：机器被组策略锁死时子脚本仍会被拦——这种形态 doctor 的 SHELL 行会打出来，setup 点名归因，不再假装是网络。
+- `codefmt` 只认名单内的等宽字体名与实底纹：用自建字体名排代码块的稿子仍靠 `is_code` 内容闸，覆盖不到时会在 chapter-outline 同格暴露（outline_missing 多 1）。
+- `outline_inherited` 判 WARN 不判红：漏检转成了出声，但用户要的是「必咬」时仍需人工定夺；真实论文稿若大量章题靠样式，WARN 计数会偏吵——吵是出声的方向错了，静默不是。
+- doctor 新增的 `EXCEL_COM` 行每次多起一次 Excel COM（约 2-4 秒），换的是「重算链没 Excel」不再靠读者猜。
 
 ## v0.1.9 - 2026-12-15
 

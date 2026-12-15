@@ -7,6 +7,7 @@ r"""setup_probe —— setup_pdf.ps1 的现成库探针/复核（自证契约：
 rapidocr 两个包名都认（与 ocr_doc.py 的兼容分支一致）；fitz 与 pymupdf 互认。
 """
 import sys, os, importlib.util
+sys.dont_write_bytecode = True   # 后面要 import docwk——不禁用就在 scripts/ 落 .pyc，下一轮字节码卫生判据跨轮自咬（名册 probe-hygiene 格守这条）
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import site
 

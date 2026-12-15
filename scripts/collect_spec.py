@@ -20,6 +20,8 @@ FIGCAP = re.compile("^" + chr(0x56fe) + "\\s?" + NUM + "\\s?[-.\uff0e]\\s?[0-9]"
 TABCAP = re.compile("^" + chr(0x8868) + "\\s?" + NUM + "\\s?[-.\uff0e]\\s?[0-9]")   # 表n-m / 表A-1
 FIGTAG = re.compile(chr(0x56fe) + "\\s?" + NUM + "\\s?[-.\uff0e]\\s?[0-9]{1,2}")
 CODEISH = re.compile("[A-Za-z_][A-Za-z_0-9.]*\\s*[(.]|def |import |cv2|self|print|return|=")
+# 代码块常用等宽字体（第六轮复测 R1）：is_code 的内容闸对「汉字≥6」一律放行不成代码，# 引用中文的终端输出行会被 outline_missing 误伤。格式判据与汉字数无关——段底纹或等宽字体任一命中即视为代码。
+MONO = re.compile("^(Consolas|Courier New|Courier|Lucida Console|Monaco|Menlo|Cascadia Mono|Cascadia Code|"                    "Source Code Pro|JetBrains Mono|DejaVu Sans Mono|Liberation Mono|SF Mono|Fixedsys|Terminal)$", re.I)
 # 样式名判标题：Heading 1 / 标题 1（中英文版 Word 的内置标题样式名都落在这两类里）
 STYLE_HEAD = re.compile("^(" + "Heading" + "|" + chr(0x6807) + chr(0x9898) + ")\\s*[1-9]", re.I)
 
@@ -82,7 +84,8 @@ def _ea(r):
 def m(p, i):
     out = {"i": i, "text": p.text.strip(), "size": None, "ea": None,
            "bold": None, "jc": None, "lvl": None, "style": None, "sname": None, "line": None, "lineRule": None,
-           "flc": None, "tab": None, "ppr_ok": ppr_order(p._p)}
+           "flc": None, "tab": None, "ppr_ok": ppr_order(p._p),
+           "asc": None, "shaded": False, "codefmt": False}
     try:
         out["sname"] = p.style.name        # 样式显示名：内置 Heading 排版的文档靠它才看得见标题
     except Exception:
@@ -92,6 +95,10 @@ def m(p, i):
             if r.font.size is not None:
                 out["size"] = round(r.font.size.pt, 1)
             out["ea"] = _ea(r)
+            rp = r._element.find(qn("w:rPr"))
+            rf = None if rp is None else rp.find(qn("w:rFonts"))
+            if rf is not None:
+                out["asc"] = rf.get(qn("w:ascii")) or rf.get(qn("w:hAnsi"))   # 西文字体名：等宽判据用（R1）
             out["bold"] = bool(r.bold)
             break
     # 高层属性会因新版 Word 的字面量（jc="start"）抛 ValueError，一律读原始 XML
@@ -110,6 +117,9 @@ def m(p, i):
         ps = pp.find(qn("w:pStyle"))
         if ps is not None:
             out["style"] = ps.get(qn("w:val"))   # 样式名（Heading1 等）：标题走样式时 body 里没有 outlineLvl
+        shd = pp.find(qn("w:shd"))
+        if shd is not None and (shd.get(qn("w:fill")) or "auto").lower() not in ("auto", ""):
+            out["shaded"] = True   # 段有实底色——代码块/终端块的典型形态（R1 格式判据之一）
         jc = pp.find(qn("w:jc"))
         if jc is not None:
             out["jc"] = jc.get(qn("w:val"))
@@ -118,6 +128,9 @@ def m(p, i):
             for tb in ts.findall(qn("w:tab")):
                 if tb.get(qn("w:val")) == "right":
                     out["tab"] = (tb.get(qn("w:pos")), tb.get(qn("w:leader")))
+    # 格式判据（R1）：底纹段或西文等宽段＝代码形态，与汉字数无关；outline 判据据此排除，
+    # 不再只靠 is_code 的内容闸（第六轮复测：报告自己的中文终端行就是活样本）。
+    out["codefmt"] = bool(out["shaded"] or (out["asc"] and MONO.match(out["asc"])))
     return out
 
 
@@ -386,8 +399,10 @@ def spec_of(path, strict=False):
     toc = [r for r in rows if r["tab"] and r["text"] and re.search("[0-9]$", r["text"])]
     used = set([r["i"] for r in l1 + l2 + caps + toc])
     body_all = [r for r in rows if r["text"] and r["i"] not in used]
-    code = [r for r in body_all if is_code(r["text"])]
-    body = [r for r in body_all if not is_code(r["text"])]
+    # 代码段＝内容闸 or 格式判据（R1，第六轮复测）：底纹段/等宽段不再因汉字多漏进标题判据；
+    # used 并入段号后，outline_missing 与采样都自动摘掉它们。
+    code = [r for r in body_all if is_code(r["text"]) or r["codefmt"]]
+    body = [r for r in body_all if not (is_code(r["text"]) or r["codefmt"])]
     # 代码段不是「漏了大纲级别的标题」：以章形态起头的代码行以前会被 outline_missing 计入
     # （外部评测第五轮 N4，分水岭只是有没有显式字号）——判据偏严，但含代码示例的技术稿会无端吃红。
     used |= set([r["i"] for r in code])
@@ -435,6 +450,11 @@ def spec_of(path, strict=False):
         "outline_missing": [r["i"] for r in rows
                             if r["i"] not in used and is_heading(r["text"]) and r["lvl"] is None
                             and r["size"] is not None and not re.search("[0-9]\\s*$", r["text"])][:40],
+        # R2 漏检面（第六轮复测）：形态命中章式标题、无大纲级别、也没写显式字号（靠样式继承）——
+        # 判红按显式字号，这类段会整批漏掉。单列计数供 check 出声；不判红，防样式噪声误伤。
+        "outline_inherited": [r["i"] for r in rows
+                             if r["i"] not in used and is_heading(r["text"]) and r["lvl"] is None
+                             and r["size"] is None and not re.search("[0-9]\\s*$", r["text"])][:40],
         "ppr_order_bad": [r["i"] for r in rows if not r["ppr_ok"]][:40],
         "counts": {"hanzi_body": sum(len(HAN.findall(r["text"])) for r in body),
                    "hanzi_all": sum(len(HAN.findall(r["text"])) for r in rows),
@@ -449,7 +469,10 @@ def spec_of(path, strict=False):
         "samples": {"mixed_paren": punct_hits(rows, strict)[:8], "double_punct": double_punct(rows)[:6],
                     "outline_missing": [r["text"][:30] for r in rows
                                         if is_heading(r["text"]) and r["lvl"] is None
-                                        and r["i"] not in used][:6]},
+                                        and r["i"] not in used][:6],
+                    "outline_inherited": [r["text"][:30] for r in rows
+                                          if is_heading(r["text"]) and r["lvl"] is None
+                                          and r["size"] is None and r["i"] not in used][:6]},
     }
 
 

@@ -20,7 +20,17 @@ except Exception:
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-PS_SHELL = shutil.which('pwsh') or shutil.which('powershell') or 'pwsh'  # 只有 5.1 的机器别因缺 pwsh 让缓存时效恒 WARN
+# 与 docwk.py 同口径：PATH 全空时退 SystemRoot 固定路径（名册用剥 PATH 的合成环境守这条）
+def _ps_shell():
+    s = shutil.which('pwsh') or shutil.which('powershell')
+    if s:
+        return s
+    sr = os.environ.get('SystemRoot')
+    q = os.path.join(sr, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe') if sr else None
+    return q if q and os.path.exists(q) else 'pwsh'
+
+
+PS_SHELL = _ps_shell()  # 只有 5.1 的机器别因缺 pwsh 让缓存时效恒 WARN
 
 
 def recalc_copy(path):
@@ -31,7 +41,7 @@ def recalc_copy(path):
     tmpd = tempfile.mkdtemp(prefix='xlsxrc_')
     out = os.path.join(tmpd, 'recalc.xlsx')
     try:
-        p = subprocess.run([PS_SHELL, '-NoProfile', '-File', ps1, '-Path', path, '-Out', out],
+        p = subprocess.run([PS_SHELL, '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ps1, '-Path', path, '-Out', out],
                            capture_output=True, timeout=300)
         txt = (p.stdout or b'').decode('utf-8', 'ignore').strip()
         # stdout 契约：只取首个以 { 开头的行——诊断信息（GHOST_CLEAN 等）一律走 stderr（缺陷 B，v0.1.4 双侧都收口）

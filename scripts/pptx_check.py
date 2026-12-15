@@ -9,7 +9,20 @@ r"""pptx_check —— PPT 的断言层（默认不渲图）。
 用法：python pptx_check.py IN.pptx [--no-com] [--max-chars 350] [--min-font 12] [--min-dpi 120]
 退出码：0 无 FAIL；1 有 FAIL；2 用法/输入错。
 """
-import sys, os, json, subprocess, tempfile
+import sys, os, json, shutil, subprocess, tempfile
+
+# 壳解析与 docwk.py/xlsx_check.py 同口径（装机实测 P1-2：这里曾硬编码 'pwsh'，
+# PATH 上没有 pwsh 的机器整轮「文字溢出/形状越界」判据静默失效）。
+def _ps_shell():
+    s = shutil.which('pwsh') or shutil.which('powershell')
+    if s:
+        return s
+    sr = os.environ.get('SystemRoot')
+    q = os.path.join(sr, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe') if sr else None
+    return q if q and os.path.exists(q) else 'pwsh'
+
+
+PS_SHELL = _ps_shell()
 
 try:
     sys.stdout.reconfigure(encoding='utf-8')
@@ -70,7 +83,7 @@ def com_measure(path):
     if not os.path.exists(ps1):
         return None, 'pptx_measure.ps1 缺失'
     try:
-        p = subprocess.run(['pwsh', '-NoProfile', '-File', ps1, '-Path', path],
+        p = subprocess.run([PS_SHELL, '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ps1, '-Path', path],
                            capture_output=True, timeout=180)
         txt = (p.stdout or b'').decode('utf-8', 'ignore').strip()
         # stdout 契约：只取首个以 { 开头的行——诊断一律走 stderr（外部评测 P1-3：诊断行曾把整段

@@ -177,7 +177,7 @@ def main(argv):
     indexed = 0
     for f in script_files:
         base = os.path.basename(f)
-        if base == 'docx_helpers.py':
+        if base in ('docx_helpers.py', 'skill_lint.py'):   # 与 n_scripts 同口径（装机实测 P3：曾差 1，索引比实到多）
             continue
         indexed += 1
         if base not in sk:

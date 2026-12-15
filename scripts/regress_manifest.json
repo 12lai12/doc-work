@@ -479,8 +479,8 @@
      "python_docx"
     ]
    },
-   "origin": "2026-12-15 外部评测 P1-1：is_heading 的「第N章」一支因正则多拼右方括号而永不匹配（字符集还缺「十」），安全网对章式标题恒 PASS。第五轮复测同格并入两笔反形态：「第 3 章」夹空格口径、代码段起章形不该吃判据（N4）",
-   "desc": "章式标题（含「第 3 章」夹空格变体）缺大纲级别必须被抓出并判红，代码段不误伤",
+   "origin": "2026-12-15 外部评测 P1-1：is_heading 的「第N章」一支因正则多拼右方括号而永不匹配（字符集还缺「十」），安全网对章式标题恒 PASS。第五轮复测并入两笔反形态（夹空格、章形代码行）；第六轮复测再并两笔：R1 汉字≥6 的等宽+底纹终端行必须走格式判据排除、R2 无显式字号的章题必须落 outline_inherited 出声——判据并进本格，不另开靶面",
+   "desc": "章式标题（含夹空格变体）缺级必须判红且恰好 4 段；多汉字代码段不误伤；样式继承字号的章题单列 WARN 出声",
    "steps": [
     {
      "cmd": [
@@ -490,11 +490,13 @@
      "exit": 1,
      "contains": [
       "FAIL 标题缺 outlineLvl 处=0",
-      "实得 4"
+      "实得 4",
+      "章形标题靠样式继承字号 1 段"
      ],
      "not": [
       "Traceback",
-      "FAIL 合计 0"
+      "FAIL 合计 0",
+      "窗口即关闭"
      ]
     }
    ]
@@ -584,7 +586,7 @@
     ]
    },
    "origin": "2026-12-15 外部评测 P1-3：pptx_measure.ps1 的 GHOST_CLEAN 诊断与 JSON 同行落 stdout，消费方整段 json.loads 抛 Extra data，溢出/越界两条断言整行消失只剩一句 WARN——真阳性被吞（缺陷 B 的 pptx 侧漏修）",
-   "desc": "植入溢出与越界的幻灯片，两行断言必须在场并判红",
+   "desc": "植入溢出与越界的幻灯片，两行断言必须在场并判红；第二步剥掉 PATH 复跑——只钉壳兜底（旧码必打 [WinError 2]/COM 调用失败），不绑本机 COM 健康度；溢出/越界两条由步 1 全功能验（装机实测 P1-2：pptx_check 曾硬编码 pwsh，无 pwsh 机器整轮判据静默失效）",
    "steps": [
     {
      "cmd": [
@@ -601,6 +603,24 @@
       "Extra data",
       "调用失败",
       "未验",
+      "Traceback"
+     ]
+    },
+    {
+     "cmd": [
+      "pptx-check",
+      "{FIX}/deck-overflow.pptx"
+     ],
+     "env": {
+      "PATH": ""
+     },
+     "exit": 1,
+     "contains": [
+      "---- FAIL"
+     ],
+     "not": [
+      "[WinError 2]",
+      "COM 调用失败",
       "Traceback"
      ]
     }
@@ -755,6 +775,66 @@
      "not": [
       "Traceback"
      ]
+    }
+   ]
+  },
+  {
+   "id": "doctor-identity",
+   "tier": "quick",
+   "requires": {
+    "caps": [
+     "python_docx"
+    ]
+   },
+   "note": "doctor 的 SHELL/EXCEL_COM 行同格自证（装机实测 P2-2：策略与壳的根因本应开局 30 秒被点名）",
+   "origin": "2026-12-15 自用侧踩坑：自用副本与插件下发副本同名、SKILL.md 与脚本逐字节同哈希，agent 无从判断这轮跑的是哪套，还顺手触发重下已有依赖",
+   "desc": "doctor 自证入口身份：TREE/STAMP/MANIFEST 三行齐且路径指向脚本自身目录；SHELL/EXCEL_COM 探针同在（v0.1.10 装机报告 P2-2）",
+   "steps": [
+    {
+     "cmd": "doctor",
+     "exit": 0,
+     "contains": [
+      "TREE     =",
+      "STAMP    =",
+      "MANIFEST =",
+      "SHELL    =",
+      "EXCEL_COM="
+     ],
+     "not": [
+      "Traceback"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "probe-hygiene",
+   "tier": "quick",
+   "origin": "2026-12-15 实测：setup_probe.py 顶层 import docwk，跑一次就在 scripts/ 落 docwk.cpython-3xx.pyc，下一轮 pycache-hygiene 与 lint 跨轮自咬（红因在上一轮探针，不在被测格）",
+   "desc": "预检脚本自身也不长字节码（禁用位在 import 之前生效）",
+   "requires": {
+    "caps": [
+     "python_docx",
+     "python_pptx",
+     "openpyxl",
+     "pymupdf"
+    ]
+   },
+   "steps": [
+    {
+     "cmd": [
+      "pyliteral",
+      "setup_probe.py",
+      "--core"
+     ],
+     "exit": 0,
+     "contains": [
+      "LIBSDIR=",
+      "PROBE PASS"
+     ],
+     "not": [
+      "Traceback"
+     ],
+     "no_pycache": true
     }
    ]
   }

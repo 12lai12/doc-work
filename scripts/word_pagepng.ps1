@@ -23,7 +23,8 @@ param(
   [Parameter(Mandatory=$true)][string]$OutDir,
   [string]$NodeExe = "",
   [string]$LoCli = "",
-  [string]$PyExe = ""
+  [string]$PyExe = "",
+  [string]$PidFile = ""
 )
 $ErrorActionPreference = 'Stop'
 
@@ -86,16 +87,28 @@ Start-Sleep -Milliseconds 300
 $pdf = Join-Path ([System.IO.Path]::GetTempPath()) ("wp_" + [guid]::NewGuid().ToString("N") + ".pdf")
 $w = $null; $doc = $null
 try {
+  $preIds = @(Get-Process WINWORD -EA SilentlyContinue | ForEach-Object { $_.Id })
   $w = New-Object -ComObject Word.Application
+  # 本次新起的 WINWORD PID 写进回执：调用方 300s 超时杀的是本进程，finally 来不及跑，
+  # 靠这份回执按 PID 精确收尾（装机实测 P1-3 次生问题——遗留实例下次会被当幽灵误杀）。
+  if ($PidFile) {
+    $newIds = @(Get-Process WINWORD -EA SilentlyContinue | Where-Object { $preIds -notcontains $_.Id } | ForEach-Object { $_.Id })
+    if ($newIds.Count -gt 0) { try { Set-Content -LiteralPath $PidFile -Value ($newIds -join ',') -Encoding ASCII } catch {} }
+  }
+  try { $w.AutomationSecurity = 3 } catch {}   # 关掉被自动化文档的宏：带宏文档的模态框是挂到超时的常见成因（P1-3 建议 b）
   $w.Visible = $false
   $w.DisplayAlerts = 0
+  $sw = [Diagnostics.Stopwatch]::StartNew()
   $doc = $w.Documents.Open($abs, $false, $true, $false)
+  [Console]::Error.WriteLine('T_OPEN=' + $sw.ElapsedMilliseconds + 'ms'); $sw.Restart()
   $doc.Repaginate()
   $total = $doc.ComputeStatistics(2)
+  [Console]::Error.WriteLine('T_REPAG=' + $sw.ElapsedMilliseconds + 'ms  PAGES=' + $total); $sw.Restart()
   $from = ($nums | Measure-Object -Minimum).Minimum
   $to = ($nums | Measure-Object -Maximum).Maximum
   if ($to -gt $total) { $to = $total }
   $doc.ExportAsFixedFormat($pdf, 17, $false, 0, 0, $from, $to)
+  [Console]::Error.WriteLine('T_EXPORT=' + $sw.ElapsedMilliseconds + 'ms')
   Write-Output ("WORD_PAGES=" + $total + "  EXPORTED=" + $from + "-" + $to + "  WANT=" + $pageList)
 }
 catch {
