@@ -1114,6 +1114,30 @@ def cmd_quick(argv):
     sys.stderr.write('quick 现支持 .pdf（转 Word）与 .docx（探型）；其它格式回路由表走对应行\n')
     return 2
 
+def _scratch_root():
+    r"""名册裸 venv 的可写落点：DOC_WORK_TMP → 环境变量 TEMP/TMP/TMPDIR（须绝对路径且存在）→ 用户目录缓存。
+
+    **绝不用 tempfile.gettempdir()**：整套临时变量都被剥掉时（宿主子进程 env 剥离的已知形态，见工作区
+    文档\官方反馈-SystemDrive杂物目录.md）它会退回当前目录，等于把 venv 建到用户的项目根上——
+    v0.1.8 首版就踩了这条，落点改完当天工作区根长出一个 doc-work-regress。全落空才回退技能目录内
+    _tmp（v0.1.7 老行为）：宁可脏技能目录，也不脏用户的目录树。"""
+    for p in _env_paths('DOC_WORK_TMP'):
+        if os.path.isdir(p):
+            return p
+    for k in ('TEMP', 'TMP', 'TMPDIR'):
+        v = os.environ.get(k)
+        if v and os.path.isabs(v) and os.path.isdir(v):
+            return v
+    up = os.environ.get('USERPROFILE') or os.environ.get('HOME') or ''
+    if up and os.path.isabs(up):
+        c = os.path.join(up, '.cache', 'doc-work')
+        try:
+            os.makedirs(c, exist_ok=True)
+            return c
+        except Exception:
+            pass
+    return os.path.join(SKILL_DIR, '_tmp')
+
 def _venv_python():
     r"""裸解释器替身：从当前解释器开一个不带 site-packages 的 venv（--without-pip，秒级到十几秒）。
     外部评测 P1-4 的机器形态就是「PATH 上的 python 是裸的」，名册要用它复现，建一次跨格复用。
@@ -1124,7 +1148,7 @@ def _venv_python():
       ② 复用前必须验活——旧写法只判 python.exe 在不在，坏 venv 会被直接交给下一步。"""
     import hashlib
     key = hashlib.md5(os.path.abspath(HERE).encode('utf-8')).hexdigest()[:8]
-    d = os.path.join(tempfile.gettempdir(), 'doc-work-regress', 'barevenv-' + key)
+    d = os.path.join(_scratch_root(), 'doc-work-regress', 'barevenv-' + key)
     exe = os.path.join(d, 'Scripts', 'python.exe') if os.name == 'nt' else os.path.join(d, 'bin', 'python')
 
     def _alive():
