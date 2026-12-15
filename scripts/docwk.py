@@ -274,8 +274,11 @@ def _has_word_com():
     ok = False
     if os.name == 'nt':
         try:
+            # 起进程前先收拾无主窗口的 Word 僵尸（本机实测积到 6 个时，新起的 COM 实例会挂到超时——
+            # 名册因此偶发「缺能力 word」假 SKIP）。有窗口的一个不碰。
             rc, out, err = run_capture([PS_SHELL, '-NoProfile', '-Command',
-                                        'try{$w=New-Object -ComObject Word.Application;$v=$w.Version;$w.Quit();'
+                                        '@(Get-Process WINWORD -EA SilentlyContinue | Where-Object { [string]::IsNullOrWhiteSpace($_.MainWindowTitle) }) | Stop-Process -Force; Start-Sleep -Milliseconds 400;'
+                                        + 'try{$w=New-Object -ComObject Word.Application;$v=$w.Version;$w.Quit();'
                                         '[System.Runtime.InteropServices.Marshal]::ReleaseComObject($w)|Out-Null;'
                                         'Write-Output ("WORD="+$v)}catch{Write-Output "NOWORD"}'], timeout=90)
             ok = rc == 0 and 'WORD=' in out
@@ -757,7 +760,8 @@ def _has_excel_com():
     if os.name == 'nt':
         try:
             rc, out, err = run_capture([PS_SHELL, '-NoProfile', '-Command',
-                                        'try{$x=New-Object -ComObject Excel.Application;$v=$x.Version;$x.Quit();'
+                                        '@(Get-Process EXCEL -EA SilentlyContinue | Where-Object { [string]::IsNullOrWhiteSpace($_.MainWindowTitle) }) | Stop-Process -Force; Start-Sleep -Milliseconds 400;'
+                                        + 'try{$x=New-Object -ComObject Excel.Application;$v=$x.Version;$x.Quit();'
                                         '[System.Runtime.InteropServices.Marshal]::ReleaseComObject($x)|Out-Null;'
                                         'Write-Output ("EXCEL="+$v)}catch{Write-Output "NOEXCEL"}'], timeout=90)
             ok = rc == 0 and 'EXCEL=' in out
@@ -775,7 +779,8 @@ def _has_ppt_com():
     if os.name == 'nt':
         try:
             rc, out, err = run_capture([PS_SHELL, '-NoProfile', '-Command',
-                                        'try{$p=New-Object -ComObject PowerPoint.Application;$v=$p.Version;$p.Quit();'
+                                        '@(Get-Process POWERPNT -EA SilentlyContinue | Where-Object { [string]::IsNullOrWhiteSpace($_.MainWindowTitle) }) | Stop-Process -Force; Start-Sleep -Milliseconds 400;'
+                                        + 'try{$p=New-Object -ComObject PowerPoint.Application;$v=$p.Version;$p.Quit();'
                                         '[System.Runtime.InteropServices.Marshal]::ReleaseComObject($p)|Out-Null;'
                                         'Write-Output ("PPT="+$v)}catch{Write-Output "NOPPT"}'], timeout=90)
             ok = rc == 0 and 'PPT=' in out
