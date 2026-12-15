@@ -155,7 +155,7 @@ doc-work/
 | `check IN.docx [--expect spec.json]` | 一条命令打完全部不变式 |
 | `render IN.docx --out 目录 --pages 1,2` | Word 优先，不可用自动降级并打印 `CHANNEL=` |
 | `fill IN.docx PACKS.json OUT.docx --packs --dry-run` | 按变更包逐段替换（先 dry-run） |
-| `normalize IN.docx [--fix]` | 查/修 OOXML 子元素定序 |
+| `normalize IN.docx [-o OUT.docx] [--check]` | 查/修 OOXML 子元素定序：缺省即修，`--check` 只查 |
 | `toc-from-pdf X.pdf pages.json` / `toc-patch 草稿.docx pages.json 成品.docx` | 目录页码取与回填 |
 | `pdf` / `pdf-render` / `ocr` / `pdf2docx` / `images` | PDF 三件套探测 / 出整页图（断言图数＝页数）/ 扫描件 OCR / 保格式改内容第一步 / 抽图与图注对照 |
 | `pptx-spec` / `pptx-fill` / `pptx-check` / `pptx-render` | PPT 盘版式 → 按版式填 → 断言（溢出用 COM 量，不渲图）→ 只渲被点名页 |

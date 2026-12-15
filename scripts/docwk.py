@@ -10,7 +10,7 @@ r"""docwk —— doc-work 的总入口（一个命令代替一串命令）。
   check IN.docx [--expect spec.json] [--strict]  一条命令打完不变式（+可选期望值比对）
   fill IN.docx PACKS.json OUT.docx --packs --dry-run
                                                  按变更包逐段替换（--packs 位序固定末尾；先 dry-run 再落笔）
-  normalize IN.docx [--fix]                      查/修 OOXML 子元素定序
+  normalize IN.docx [-o OUT.docx] [--check]      查/修 OOXML 子元素定序：缺省即修并落盘，--check 只查不写（--fix 是缺省的显式别名）
   render IN.docx --out 目录 [--pages 1,2] [--dpi 144]
                                                  Word 优先，COM 不可用自动降级 Kit（打印 CHANNEL=）
   toc-from-pdf X.pdf pages.json                  取 PDF 书签页码
@@ -75,6 +75,74 @@ NODE_CANDIDATES.append(shutil.which('node'))
 
 
 PS_SHELL = shutil.which('pwsh') or shutil.which('powershell') or 'pwsh'   # 只有 5.1 的机器别硬要求 pwsh
+
+# 解释器候选，与启动器 docwk.ps1 同序（2026-12-15 外部评测 P1-4：口径不能只写在 .ps1 里）：
+# DOC_WORK_PYTHON → 宿主捆绑 runtime → PATH。捆绑 runtime 预装核心库，PATH 上的系统 python 常是裸的。
+PY_CANDIDATES = list(_env_paths('DOC_WORK_PYTHON'))
+for _root in (os.environ.get('DSH_HOME'),
+              os.path.join(os.environ['USERPROFILE'], '.dsh') if os.environ.get('USERPROFILE') else None):
+    if _root:
+        PY_CANDIDATES.append(os.path.join(_root, 'dsh-runtimes', 'dsh-primary-runtime', 'dependencies', 'python', 'python.exe'))
+for _n in ('python', 'python3', 'py'):
+    PY_CANDIDATES.append(shutil.which(_n))
+
+# README 承诺「核心库皆自带」的那几把尺子；缺任一即视为解释器选错或依赖没装
+CORE_MODULES = ('docx', 'pptx', 'openpyxl', 'pypdf')
+
+
+def _has_core(exe):
+    r"""候选解释器能不能跑核心库。商店占位（0 字节别名）与不可执行的直接淘汰——
+    照 docwk.ps1 的验活口径，否则一次探测能把 Microsoft 设置页拉起来干等 60 秒。"""
+    try:
+        if os.path.getsize(exe) < 1024:
+            return False
+    except OSError:
+        return False
+    try:
+        p = subprocess.run([exe, '-c', 'import docx, pptx, openpyxl, pypdf'],
+                           capture_output=True, timeout=60)
+        return p.returncode == 0
+    except Exception:
+        return False
+
+
+def _ensure_interpreter():
+    r"""直跑 docwk.py 时本解释器缺核心库 → 按候选序找一个齐库的重跑一次（外部评测 P1-4）。
+    找不到就原样跑，让命令自己报缺库——绝不悄悄换解释器还不吭声。
+    doctor / setup 不参与重解：前者要如实报「这台机器现在怎样」，后者要在用户点名的解释器上装库。"""
+    if os.environ.get('DOC_WORK_REEXEC') or os.environ.get('DOC_WORK_LIBS'):
+        return
+    sub = sys.argv[1] if len(sys.argv) > 1 else ''
+    if sub in ('', '-h', '--help', 'doctor', 'setup'):
+        return
+    try:
+        import importlib.util as _u
+        missing = [m for m in CORE_MODULES if _u.find_spec(m) is None]
+    except Exception:
+        return
+    if not missing:
+        return
+    try:
+        me = os.path.realpath(sys.executable or '')
+    except Exception:
+        me = sys.executable
+    for c in PY_CANDIDATES:
+        if not c or not os.path.exists(c):
+            continue
+        try:
+            if os.path.realpath(c) == me:
+                continue
+        except Exception:
+            continue
+        if _has_core(c):
+            print('[PY] 本解释器缺核心库 %s → 换 %s 重跑（与启动器同口径；要固定解释器请设 DOC_WORK_PYTHON）' % (',' .join(missing), c))
+            sys.stdout.flush()
+            os.environ['DOC_WORK_REEXEC'] = '1'
+            try:
+                os.execv(c, [c, os.path.abspath(__file__)] + sys.argv[1:])
+            except Exception as ee:
+                print('[PY] 重解失败（%s），按原解释器继续' % ee)
+            return
 
 
 def _kit_glob_candidates():
@@ -161,10 +229,17 @@ def _first(paths):
     return None
 
 
-def run_capture(cmd, cwd=None, timeout=180):
+def run_capture(cmd, cwd=None, timeout=180, extra_env=None):
     """跑外部命令。中文输出按 utf-8 试、失败退 gbk——Windows 控制台默认 GBK，
-    父进程硬解会抛 UnicodeDecodeError 且异常落在 reader 线程里，看着像卡住。"""
+    父进程硬解会抛 UnicodeDecodeError 且异常落在 reader 线程里，看着像卡住。
+    extra_env：名册步骤要临时改环境（例如给裸解释器格指定 DOC_WORK_PYTHON）时用，不改本进程。"""
     env = dict(os.environ, PYTHONIOENCODING='utf-8')
+    if extra_env:
+        for k, v in extra_env.items():
+            if v is None:
+                env.pop(k, None)      # null = 这一步要「没有这个变量」（裸解释器发现序格要用）
+            else:
+                env[k] = v
     p = subprocess.run(cmd, cwd=cwd, capture_output=True, timeout=timeout, env=env)
     def dec(b):
         for enc in ('utf-8', 'gbk', 'mbcs'):
@@ -242,9 +317,55 @@ def _cap(name):
         return _has_module('rapidocr_onnxruntime') or _has_module('rapidocr')
     if name in ('excel', 'excel_com'):
         return _has_excel_com()
+    if name in ('powerpnt', 'ppt_com'):
+        return _has_ppt_com()
     if name == 'python_docx':
         return _has_module('docx')
+    if name in ('python_pptx', 'pptx'):        # 导入名是 pptx，包名是 python-pptx：两个写法都认
+        return _has_module('pptx')
+    if name == 'py_alt':                      # 候选序里存在一个核心库齐的解释器（重解才可能成）——同进程只测一次
+        if 'py_alt' in _CAPS:
+            return _CAPS['py_alt']
+        # 注意别排除当前解释器：名册的父进程往往正是那个齐库解释器，而本格真正要问的是
+        # 「裸 venv 子进程按候选序能不能找到它」——同一个候选序，找得到即成立。
+        ok = any(c and os.path.exists(c) and _has_core(c) for c in PY_CANDIDATES)
+        _CAPS['py_alt'] = ok
+        return ok
+    if name == 'venv':                        # 名册裸解释器格要能开临时 venv，开不了就 SKIP 而不是判红
+        try:
+            import venv                                # noqa: F401
+            return True
+        except Exception:
+            return False
     return _has_module(name)
+
+
+# 能力探测的模块根名：这些包 import 半途而废时会留在 sys.modules 里，重试必须先把它们踢掉
+_CAP_ROOTS = {'pymupdf': ('pymupdf', 'fitz'), 'rapidocr': ('rapidocr', 'rapidocr_onnxruntime'),
+              'python_docx': ('docx',)}
+
+
+COM_CAPS = ('word', 'word_com', 'office_com', 'excel', 'excel_com', 'powerpnt', 'ppt_com')
+
+
+def _cap_retry(name):
+    r"""能力探测跑一次不算（外部评测 P2-3：名册首跑报「缺能力 pdf2docx / rapidocr」，
+    同一解释器稍后实测两者都在，第三跑全绿）。库类失败先重导再判；
+    COM 类多给两次机会与更长间隔——刚被收尾杀过 Office 进程的机器上
+    New-Object 常连抛 80080005（本机实测：doctor 的 WINWORD 清理后紧跟的 thesis-e2e 被误判缺能力）。"""
+    import time as _t
+    parts = [x for x in name.split('|') if x]
+    tries, gap = (3, 6.0) if any(p in COM_CAPS for p in parts) else (2, 1.5)
+    for k in range(tries):
+        if _cap(name):
+            return True
+        if k < tries - 1:
+            roots = tuple(x for p in parts for x in _CAP_ROOTS.get(p, (p,)))
+            for m in [kk for kk in list(sys.modules) if kk.split('.')[0] in roots]:
+                sys.modules.pop(m, None)
+            _CAPS.pop(name.split('|')[0], None)      # 同进程缓存的假 False 也要作废，否则重试白做
+            _t.sleep(gap)
+    return False
 
 
 COM_FLAKY = ('80080005', 'CO_E_SERVER_EXEC_FAILURE', 'RPC 服务器不可用', '被呼叫方拒绝接收呼叫')
@@ -420,6 +541,13 @@ def cmd_check(argv):
             c['firstLine'], c['firstLineChars'], c['chars_as_twips'])))
     if (got.get('unrecognized') or {}).get('textboxes'):
         rows.append(('NOTE', '文本框 %d 个' % got['unrecognized']['textboxes'], '框内文字不在 paragraphs 里，判内容须单独过一遍'))
+    hd = got.get('heading') or {}
+    if not (hd.get('l1') or {}).get('count') and hd.get('style_only'):
+        # 标题全靠内置样式、body 无 outlineLvl：本技能 l1 取不到值，规格会整段落空却全绿
+        # （2026-12-15 外部评测 P1-1 的掩护效应）。判据不静默，出声并给出改法。
+        rows.append(('WARN', '标题只带样式名 %d 段' % hd['style_only'],
+                     'l1 计数为 0 是因为没写 w:outlineLvl（样式名 %s）；这类稿子按样式名核对标题，或给标题段补 outlineLvl 再跑 spec' %
+                     (', '.join((hd.get('style_names') or [])[:3]))))
     if lay.get('heading_with_indent'):
         rows.append(('NOTE', '标题带首行缩进 %d 处' % lay['heading_with_indent'], '多为模板惯例，按既有文件口径判'))
     for c in (lay.get('ind_conflict') or [])[:3]:
@@ -435,8 +563,20 @@ def cmd_check(argv):
 
 
 def cmd_normalize(argv):
-    src = _need(argv[0])
-    rc, out, err = run_capture([PY, os.path.join(HERE, 'ooxml_normalize.py'), src] + (['--fix'] if '--fix' in argv else ['--check']))
+    r"""查/修 OOXML 子元素定序。缺省即修（底层 ooxml_normalize 的默认行为就是重排落盘）；
+    --check 只查不改，--fix 是显式声明「要改」的别名，两个入口都认（外部评测 P1-2：
+    旧转发把无 --fix 一律按 --check 送、又把 --fix 原样透传给不认它的底层，于是「修」经总入口不可达）。"""
+    positional = [a for a in argv if not a.startswith('-')]
+    if not positional:
+        sys.stderr.write('normalize 缺参数。用法: ' + _usage_of('normalize') + '\n')
+        return 2
+    src = _need(positional[0])
+    fwd = ['--check'] if '--check' in argv else []
+    if '-o' in argv:
+        fwd += ['-o', argv[argv.index('-o') + 1]]
+    elif '--output' in argv:
+        fwd += ['-o', argv[argv.index('--output') + 1]]
+    rc, out, err = run_capture([PY, os.path.join(HERE, 'ooxml_normalize.py'), src] + fwd)
     sys.stdout.write(out)
     sys.stderr.write(err)
     return rc
@@ -466,6 +606,8 @@ def cmd_render(argv):
         rc, o, e = run_capture([PS_SHELL, '-NoProfile', '-File', ps1, '-Path', src, '-Pages', pages, '-OutDir', out,
                                   '-PyExe', PY], timeout=300)
         sys.stdout.write(o)
+        if e:
+            sys.stderr.write(e)   # 诊断（GHOST_CLEAN 等）走 stderr，也得让用户看见（外部评测 P1-3）
         if rc == 0:
             print('CHANNEL=word')
             return 0
@@ -625,6 +767,24 @@ def _has_excel_com():
     return ok
 
 
+def _has_ppt_com():
+    """PowerPoint COM 是否可用。pptx-check 的溢出/越界两条只认它（名册 powerpnt 格用）。"""
+    if 'ppt' in _CAPS:
+        return _CAPS['ppt']
+    ok = False
+    if os.name == 'nt':
+        try:
+            rc, out, err = run_capture([PS_SHELL, '-NoProfile', '-Command',
+                                        'try{$p=New-Object -ComObject PowerPoint.Application;$v=$p.Version;$p.Quit();'
+                                        '[System.Runtime.InteropServices.Marshal]::ReleaseComObject($p)|Out-Null;'
+                                        'Write-Output ("PPT="+$v)}catch{Write-Output "NOPPT"}'], timeout=90)
+            ok = rc == 0 and 'PPT=' in out
+        except Exception:
+            ok = False
+    _CAPS['ppt'] = ok
+    return ok
+
+
 def cmd_doctor(argv):
     """一次性把「这个会话能用哪条通道」测出来——文档说不清，因为沙箱模式每次都可能不同。"""
     import json
@@ -634,24 +794,34 @@ def cmd_doctor(argv):
     res['kit_cli'] = kit
     res['doc_pylibs'] = libs
     res['soffice'] = soff
-    # Word COM：5 秒级试探，失败即通道受限
+    # Word COM：5 秒级试探，失败即通道受限。收尾只收拾**没有主窗口的僵尸**——
+    # 旧写法无条件杀掉所有 WINWORD，等于替用户关掉他正编辑到一半的 Word 文档；
+    # word_measure.ps1 / pptx_measure.ps1 早有「有窗口＝你在用，绝不代你关」的规矩，此处对齐（顺带： blanket kill 之后紧跟的 COM 起进程常抛 80080005，名册会被误判缺能力）。
     try:
         rc, out, err = run_capture([PS_SHELL, '-NoProfile', '-Command',
-                                    '$ErrorActionPreference="Stop"; Get-Process WINWORD -EA SilentlyContinue | Stop-Process -Force;'
+                                    '$ErrorActionPreference="Stop"; @(Get-Process WINWORD -EA SilentlyContinue | Where-Object { [string]::IsNullOrWhiteSpace($_.MainWindowTitle) }) | Stop-Process -Force;'
                                     'try{$w=New-Object -ComObject Word.Application;$v=$w.Version;$w.Quit();'
                                     '[System.Runtime.InteropServices.Marshal]::ReleaseComObject($w)|Out-Null;'
                                     'Write-Output ("WORD="+$v)}catch{Write-Output ("WORDFAIL="+$_.Exception.Message)}'
-                                    'finally{Get-Process WINWORD -EA SilentlyContinue | Stop-Process -Force}'], timeout=120)
+                                    'finally{@(Get-Process WINWORD -EA SilentlyContinue | Where-Object { [string]::IsNullOrWhiteSpace($_.MainWindowTitle) }) | Stop-Process -Force}'], timeout=120)
         res['word_com'] = 'ok ' + (out.strip().split('WORD=')[-1] if 'WORD=' in out else 'unknown') if 'WORD=' in out else 'blocked'
         res['word_detail'] = (out + err).strip()[:120]
     except Exception as e:
         res['word_com'] = 'error'
         res['word_detail'] = str(e)[:120]
     res['pdf_libs'] = [m for m in ('pymupdf', 'pdf2docx', 'pypdf', 'rapidocr') if _cap(m)]
+    # PYLIBS 以前只报库目录、不验库在不在，裸解释器被静默放行到 selftest 才炸（外部评测 P1-4 附带）
+    res['py_core'] = {m: bool(_cap(m)) for m in CORE_MODULES + ('pymupdf',)}
     print('WORD_COM = ' + res['word_com'])
+    res['ppt_com'] = 'ok' if _has_ppt_com() else 'blocked'
+    print('PPT_COM  = ' + res['ppt_com'] + ('（pptx-check 的溢出/越界两条靠它）' if res['ppt_com'] == 'ok' else '（缺 PowerPoint 或沙箱受限：pptx-check 只出结构断言）'))
     print('KIT      = ' + ('ok ' + os.path.basename(kit) if (node and kit) else 'missing（DSH 自带；非 DSH 环境可忽略）'))
     print('SOFFICE  = ' + (soff or 'missing（装 LibreOffice 即有通用渲染/导出通道）'))
-    print('PYLIBS   = ' + (libs or '用解释器 site-packages'))
+    _lack = [m for m, v in res['py_core'].items() if not v]
+    print('PYLIBS   = ' + (libs or '解释器 site-packages（%s）' % (sys.executable or '?')) + ' | 逐库: ' +
+          ' '.join('%s=%s' % (m, 'ok' if v else 'MISS') for m, v in res['py_core'].items()))
+    if _lack:
+        print('         本解释器缺 %s：跑 docwk.py setup 一键补；或走启动器 pwsh -File scripts/docwk.ps1 <子命令>（捆绑解释器优先，核心库齐）' % ','.join(_lack))
     print('PDFLIBS  = ' + (', '.join(res['pdf_libs']) or 'none（pymupdf 属核心档：render 出图、pdf/ocr/pdf2docx 都靠它——一键补: docwk.py setup）'))
     best = 'Word（版式/页码以它为准）' if res['word_com'].startswith('ok') else ('Kit' if (node and kit) else ('LibreOffice' if soff else 'none'))
     print('建议通道 = ' + best + ('' if best == 'none' else '（判版式用 render，页码用 toc-from-pdf）'))
@@ -933,6 +1103,19 @@ def cmd_quick(argv):
     sys.stderr.write('quick 现支持 .pdf（转 Word）与 .docx（探型）；其它格式回路由表走对应行\n')
     return 2
 
+def _venv_python(base_dir):
+    r"""裸解释器替身：从当前解释器开一个不带 site-packages 的 venv（--without-pip，秒级到十几秒）。
+    外部评测 P1-4 的机器形态就是「PATH 上的 python 是裸的」，名册要用它复现，建一次跨格复用。"""
+    d = os.path.join(base_dir, '_barevenv')
+    exe = os.path.join(d, 'Scripts', 'python.exe') if os.name == 'nt' else os.path.join(d, 'bin', 'python')
+    if os.path.exists(exe):
+        return exe
+    subprocess.run([PY, '-m', 'venv', '--without-pip', d], capture_output=True, timeout=600)
+    if not os.path.exists(exe):
+        raise RuntimeError('建裸 venv 失败（本机 python 不支持 venv 模块？）: ' + d)
+    return exe
+
+
 def cmd_regress(argv):
     """名册回归：历史翻车样本×判据矩阵（名册 scripts/regress_manifest.json，样本 fixtures/）。
 
@@ -978,32 +1161,39 @@ def cmd_regress(argv):
         if missing:
             skips.append('%s 缺样本 %s（仓库内跑 tools/make_fixtures.py 重生成；安装副本应随包带样本，缺了报上游）' % (cell['id'], ','.join(missing)))
             continue
-        lack = [c for c in (cell.get('requires') or {}).get('caps', []) if not _cap(c)]
+        lack = [c for c in (cell.get('requires') or {}).get('caps', []) if not _cap_retry(c)]
         if lack:
-            skips.append('%s 缺能力 %s（本机没这条通道/库，见 README 依赖矩阵）' % (cell['id'], ','.join(lack)))
+            # SKIP 得能自查（外部评测 P2-3：谎报缺能力会把人赶去装已有依赖）
+            skips.append('%s 缺能力 %s（本机没这条通道/库；自查: docwk.py doctor 看 PYLIBS 逐库行与 WORD_COM，'
+                         '装法见 README 依赖矩阵或 docwk.py setup）' % (cell['id'], ','.join(lack)))
             continue
         ran += 1
         t0 = _t.time()
         cell_ok, why = True, ''
+        tmpd = os.path.join(tmp_root, cell['id'])
+        shutil.rmtree(tmpd, ignore_errors=True)   # 一格一目录、每格清一次：步骤之间要能接力上一步的产物
+        os.makedirs(tmpd, exist_ok=True)          # （旧写法每步清一次，normalize→复验这类链式判据拿不到文件）
         for n, st in enumerate(cell['steps']):
-            tmpd = os.path.join(tmp_root, cell['id'])
-            shutil.rmtree(tmpd, ignore_errors=True)
-            os.makedirs(tmpd, exist_ok=True)
             def expand(x):
                 if isinstance(x, list):
                     return [expand(y) for y in x]
-                return x.replace('{FIX}', FIX).replace('{TMP}', tmpd) if isinstance(x, str) else x
+                # {PY} 给要指名解释器的格子用（裸 venv 那格拿它当「齐库解释器」）
+                return (x.replace('{FIX}', FIX).replace('{TMP}', tmpd).replace('{PY}', PY)
+                        if isinstance(x, str) else x)
             c = st['cmd']
             if isinstance(c, str):
                 cmd2 = [PY, os.path.join(HERE, 'docwk.py'), c]
             elif c[0] == 'pyliteral':   # 绕过启动器直跑某脚本（字节码卫生格：验 docwk.py 自身的禁用位）
                 cmd2 = [PY, os.path.join(HERE, c[1])] + expand(list(c[2:]))
+            elif c[0] == 'venvpy':     # 裸解释器替身：临时 venv 的 site-packages 是空的（外部评测 P1-4 的机器形态）
+                cmd2 = [_venv_python(tmp_root)] + [os.path.join(HERE, c[1])] + expand(list(c[2:]))   # 共享一个裸 venv，跨步骤复用
             elif c[0] == 'pwsh':
                 cmd2 = [PS_SHELL, '-NoProfile', '-File', os.path.join(HERE, c[1] + '.ps1')] + expand(list(c[2:]))
             else:
                 cmd2 = [PY, os.path.join(HERE, 'docwk.py')] + expand(list(c))
             step_cwd = expand(st['cwd']) if st.get('cwd') else None   # 步骤级 cwd（缺陷 A 的相对路径判据格要用）
-            rc, out, err = run_capture(cmd2, cwd=step_cwd, timeout=300)
+            step_env = {k: expand(v) for k, v in (st.get('env') or {}).items()}   # 步骤级环境变量
+            rc, out, err = run_capture(cmd2, cwd=step_cwd, timeout=300, extra_env=step_env)
             text = out + err
             if rc != st.get('exit', 0) and _com_flaky(text):
                 # Word/COM 偶发 80080005（服务器运行失败）：同一步重试一次再判定，重试过要在账上留痕
@@ -1107,7 +1297,21 @@ ROUTES = {
 }
 
 
+# 不需要位置参数的子命令；其余子命令空参必须打 usage，不能泄漏内部异常（外部评测 P2-1）
+NO_ARG_SUBS = ('doctor', 'selftest', 'lint', 'regress', 'setup')
+
+
+def _usage_of(sub):
+    """从顶部 docstring 的「子命令」清单里取这行原样回显，避免两处用法说明各写一遍漂掉。"""
+    for ln in (__doc__ or '').splitlines():
+        s = ln.strip()
+        if s.startswith(sub + ' ') or s.startswith(sub + '  '):
+            return 'docwk.py ' + s
+    return 'docwk.py %s <参数…>' % sub
+
+
 def main(argv):
+    _ensure_interpreter()
     if len(argv) < 2 or argv[1] in ('-h', '--help'):
         print(__doc__)
         print('子命令: ' + ', '.join(sorted(ROUTES)))
@@ -1120,6 +1324,10 @@ def main(argv):
         sys.stderr.write('未知子命令: %s（可用: %s）\n' % (sub, ', '.join(sorted(ROUTES))))
         return 2
     args = argv[2:]
+    if sub not in NO_ARG_SUBS and not any(not a.startswith('-') for a in args):
+        # 空参以前退到 _need(argv[0]) 抛 IndexError，退码对但话不说清（外部评测 P2-1：14/20 路）
+        sys.stderr.write('%s 缺参数。用法: %s\n完整说明: docwk.py --help\n' % (sub, _usage_of(sub)))
+        return 2
     if args and args[0] in ('-h', '--help'):
         print(__doc__)
         print('用法: docwk.py %s <参数…>（完整说明见顶部）' % sub)
@@ -1134,6 +1342,15 @@ if __name__ == '__main__':
         sys.exit(130)
     except SystemExit:
         raise
+    except ModuleNotFoundError as e:
+        # 缺库不是脚本 bug，别把人往「记未修项」上带（外部评测 P1-4 附带：裸解释器一路撞墙才知道）
+        if e.name in CORE_MODULES:
+            sys.stderr.write('缺库 %s（本解释器 %s 没有它）。两条修路：docwk.py setup 一键补依赖；'
+                             '或改用启动器 pwsh -File scripts/docwk.ps1 <子命令>（捆绑解释器优先，核心库齐）。\n'
+                             % (e.name, sys.executable))
+            sys.exit(2)
+        sys.stderr.write('缺模块 %s: %s\n' % (e.name, e))
+        sys.exit(2)
     except Exception as e:
         sys.stderr.write('docwk 失败: %s: %s\n先用 docwk.py --help 看用法；这是脚本 bug 的话记进任务档案的未修项，别写成新的一条坑。\n'
                          % (type(e).__name__, e))

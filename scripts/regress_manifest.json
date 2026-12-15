@@ -40,6 +40,73 @@
      ],
      "no_pycache": true
     }
+   ],
+   "requires": {
+    "caps": [
+     "python_docx",
+     "python_pptx",
+     "openpyxl"
+    ]
+   }
+  },
+  {
+   "id": "usage-contract",
+   "tier": "quick",
+   "requires": {
+    "caps": [
+     "python_docx"
+    ]
+   },
+   "origin": "2026-12-15 外部评测 P2-1：20 路子命令里 14 路空参打印的是 docwk 失败: IndexError（退码对、话不说清），把用法调查推回给使用者",
+   "desc": "空参子命令退 2 且回显用法行，不泄漏内部异常",
+   "steps": [
+    {
+     "cmd": [
+      "pyliteral",
+      "docwk.py",
+      "spec"
+     ],
+     "exit": 2,
+     "contains": [
+      "spec 缺参数",
+      "docwk.py spec"
+     ],
+     "not": [
+      "IndexError",
+      "Traceback",
+      "docwk 失败"
+     ]
+    },
+    {
+     "cmd": [
+      "pyliteral",
+      "docwk.py",
+      "fill"
+     ],
+     "exit": 2,
+     "contains": [
+      "fill 缺参数"
+     ],
+     "not": [
+      "IndexError",
+      "Traceback"
+     ]
+    },
+    {
+     "cmd": [
+      "pyliteral",
+      "docwk.py",
+      "ocr"
+     ],
+     "exit": 2,
+     "contains": [
+      "ocr 缺参数"
+     ],
+     "not": [
+      "IndexError",
+      "Traceback"
+     ]
+    }
    ]
   },
   {
@@ -360,6 +427,301 @@
      ],
      "not": [
       "CHANNEL=kit"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "heading-style",
+   "tier": "quick",
+   "requires": {
+    "caps": [
+     "python_docx"
+    ]
+   },
+   "origin": "2026-12-15 外部评测 P1-1 掩护效应：标题只带内置 Heading 样式、body 不写 w:outlineLvl 时，l1 计数为 0 而「标题缺 outlineLvl」也是 0，标题规格整段落空却全绿",
+   "desc": "样式型标题：l1 落空必须出 WARN，spec 给 style_only 计数",
+   "steps": [
+    {
+     "cmd": [
+      "check",
+      "{FIX}/heading-style.docx"
+     ],
+     "exit": 0,
+     "contains": [
+      "FAIL 合计 0",
+      "WARN 标题只带样式名 3 段"
+     ],
+     "not": [
+      "Traceback"
+     ]
+    },
+    {
+     "cmd": [
+      "spec",
+      "{FIX}/heading-style.docx"
+     ],
+     "exit": 0,
+     "contains": [
+      "\"style_only\": 3"
+     ],
+     "not": [
+      "Traceback"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "chapter-outline",
+   "tier": "quick",
+   "requires": {
+    "caps": [
+     "python_docx"
+    ]
+   },
+   "origin": "2026-12-15 外部评测 P1-1：is_heading 的「第N章」一支因正则多拼右方括号而永不匹配（字符集还缺「十」），安全网对章式标题恒 PASS",
+   "desc": "章式标题缺大纲级别必须被抓出并判红",
+   "steps": [
+    {
+     "cmd": [
+      "check",
+      "{FIX}/chapter-outline.docx"
+     ],
+     "exit": 1,
+     "contains": [
+      "FAIL 标题缺 outlineLvl 处=0",
+      "实得 3"
+     ],
+     "not": [
+      "Traceback",
+      "FAIL 合计 0"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "normalize-fix",
+   "tier": "quick",
+   "requires": {
+    "caps": [
+     "python_docx"
+    ]
+   },
+   "origin": "2026-12-15 外部评测 P1-2：入口把不带 --fix 的调用一律按 --check 送、带 --fix 又透传给不认它的底层，「修」经总入口完全不可达",
+   "desc": "入口缺省即修，--fix 是显式别名，--check 仍只读；修完复验归 0（一律另存到本格目录，不动样本本体）",
+   "steps": [
+    {
+     "cmd": [
+      "normalize",
+      "{FIX}/order-violation.docx",
+      "-o",
+      "{TMP}/fixed.docx"
+     ],
+     "exit": 0,
+     "contains": [
+      "已重排"
+     ],
+     "not": [
+      "unrecognized arguments",
+      "未写入",
+      "Traceback"
+     ]
+    },
+    {
+     "cmd": [
+      "normalize",
+      "{TMP}/fixed.docx",
+      "--check"
+     ],
+     "exit": 0,
+     "contains": [
+      "违规容器合计: 0",
+      "未写入"
+     ],
+     "not": [
+      "Traceback"
+     ]
+    },
+    {
+     "cmd": [
+      "normalize",
+      "{FIX}/order-violation.docx",
+      "--fix",
+      "-o",
+      "{TMP}/f3.docx"
+     ],
+     "exit": 0,
+     "contains": [
+      "已重排"
+     ],
+     "not": [
+      "unrecognized arguments",
+      "Traceback"
+     ]
+    },
+    {
+     "cmd": [
+      "check",
+      "{TMP}/fixed.docx"
+     ],
+     "exit": 0,
+     "contains": [
+      "FAIL 合计 0"
+     ],
+     "not": [
+      "Traceback"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "pptx-com-rows",
+   "tier": "full",
+   "requires": {
+    "caps": [
+     "python_pptx",
+     "powerpnt"
+    ]
+   },
+   "origin": "2026-12-15 外部评测 P1-3：pptx_measure.ps1 的 GHOST_CLEAN 诊断与 JSON 同行落 stdout，消费方整段 json.loads 抛 Extra data，溢出/越界两条断言整行消失只剩一句 WARN——真阳性被吞（缺陷 B 的 pptx 侧漏修）",
+   "desc": "植入溢出与越界的幻灯片，两行断言必须在场并判红",
+   "steps": [
+    {
+     "cmd": [
+      "pptx-check",
+      "{FIX}/deck-overflow.pptx"
+     ],
+     "exit": 1,
+     "contains": [
+      "FAIL 文字溢出",
+      "FAIL 形状越界"
+     ],
+     "not": [
+      "COM 量测",
+      "Extra data",
+      "调用失败",
+      "未验",
+      "Traceback"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "entry-interpreter",
+   "tier": "full",
+   "requires": {
+    "caps": [
+     "python_docx",
+     "python_pptx",
+     "openpyxl",
+     "pypdf",
+     "venv",
+     "py_alt"
+    ]
+   },
+   "origin": "2026-12-15 外部评测 P1-4：捆绑优先只写在 docwk.ps1，SKILL.md 却让 python scripts/docwk.py 当主入口——裸系统 Python 上照文档跑 selftest 直接红",
+   "desc": "裸解释器：doctor 逐库报缺；selftest 经重解全绿；发现序自动换库齐的解释器（本格含 COM 探测，约 2-3 分钟）",
+   "steps": [
+    {
+     "cmd": [
+      "venvpy",
+      "docwk.py",
+      "doctor"
+     ],
+     "exit": 0,
+     "contains": [
+      "MISS",
+      "docwk.py setup"
+     ],
+     "not": [
+      "Traceback"
+     ]
+    },
+    {
+     "cmd": [
+      "venvpy",
+      "docwk.py",
+      "selftest"
+     ],
+     "exit": 0,
+     "env": {
+      "DOC_WORK_PYTHON": "{PY}"
+     },
+     "contains": [
+      "[PY]",
+      "SELFTEST FAIL 0"
+     ],
+     "not": [
+      "Traceback",
+      "No module named",
+      "缺库"
+     ]
+    },
+    {
+     "cmd": [
+      "venvpy",
+      "docwk.py",
+      "spec",
+      "{FIX}/form-baseline.docx"
+     ],
+     "exit": 0,
+     "env": {
+      "DOC_WORK_PYTHON": null
+     },
+     "contains": [
+      "[PY]",
+      "SCANNED paras="
+     ],
+     "not": [
+      "Traceback",
+      "No module named"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "fill-cjk-token",
+   "tier": "quick",
+   "requires": {
+    "caps": [
+     "python_docx"
+    ]
+   },
+   "origin": "2026-12-15 外部评测 P2-2：fill 的 TOKEN 只认 ASCII，中文花括号占位符改动数报 0、退码 0、产物原样留着——与本技能零静默计数原则不自洽",
+   "desc": "中文占位符真替换，畸形形态出 WARN 计数",
+   "steps": [
+    {
+     "cmd": [
+      "fill",
+      "{FIX}/fill-cjk.docx",
+      "{FIX}/fill-cjk-values.json",
+      "{TMP}/filled.docx"
+     ],
+     "exit": 0,
+     "contains": [
+      "WARN 未识别占位形态 1 处",
+      "APPLY 改动 2 处"
+     ],
+     "not": [
+      "剩余 token",
+      "Traceback"
+     ]
+    },
+    {
+     "cmd": [
+      "fill",
+      "{FIX}/fill-cjk.docx",
+      "{FIX}/fill-cjk-values.json",
+      "{TMP}/f2.docx",
+      "--dry-run"
+     ],
+     "exit": 0,
+     "contains": [
+      "DRY-RUN 改动 2 处",
+      "未写文件"
+     ],
+     "not": [
+      "Traceback"
      ]
     }
    ]

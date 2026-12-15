@@ -5,6 +5,7 @@
 ## 解释器来源：先确认，别凭记忆填
 - 先确认 python 从哪来：**宿主捆绑解释器 / 系统 python / venv**，三选一记进本轮口径，别凭记忆填路径。（在 DSH 宿主里可用 `load_workspace_dependencies` 现取捆绑 python 与自带库版本，其他宿主用 `python -c "import sys; print(sys.executable)"` 自证。）
 - 脚本入口已固化优先级：`python scripts/docwk.py …`；Windows 上 `python` 不在 PATH 时 `pwsh -File scripts/docwk.ps1 …` 按 `DOC_WORK_PYTHON` → 宿主捆绑解释器 → PATH 找。也可用环境变量直接钉死：`DOC_WORK_PYTHON=<解释器绝对路径>`。
+- **两条入口同一个解释器口径（v0.1.7 起）**：直跑 `docwk.py` 时本解释器缺核心库（docx/pptx/openpyxl/pypdf），会按上面同一候选序找一个齐库解释器重跑一次并打 `[PY]` 行；一台机器都没有齐库解释器时才原样跑并报缺库。设了 `DOC_WORK_PYTHON` 或 `DOC_WORK_LIBS` 视为「你已指定」，不再重解。`doctor` 不重解（它要如实报当前解释器）；`PYLIBS` 行现在逐库实测，不再只报库目录。
 - 找不到某工具先怀疑是宿主实现换了名字或方式，别急着重试、别急着安装。
 
 ## 渲染/转换三级通道

@@ -19,7 +19,7 @@ python tools/make_fixtures.py --check       # 只验形态，不改文件
   两处都探不到时脚本打印一键补命令（`python scripts/docwk.py setup`；配方详见 `references/environment.md` 常驻库包节）并退 3，不猜固定路径。
 - 关键词只有一处真相：`tools/make_fixtures.py` 里的 `KEYWORD`，名册 `ocr-golden` 格的
   `file_contains` 必须与它一致——脚本会回扫名册对账，不一致直接 FAIL。
-- 样本总上限 1MB（当前约 286KB）；原件是 3MB 以上，替身只保留「会翻车的那个形态」，不追求篇幅。
+- 样本总上限 1MB（当前约 430KB / 10 份）；原件是 3MB 以上，替身只保留「会翻车的那个形态」，不追求篇幅。
 
 ## 每份样本守的边界
 
@@ -37,6 +37,11 @@ python tools/make_fixtures.py --check       # 只验形态，不改文件
 | `sample-report.docx` | thesis-e2e | 整册四连：目录别名瞎猜、混合宽表崩、按页渲图谎报成功、
   越页不诚实退 3 | 封面真下划线（`w:u`）+ TOC 域目录 + 一级标题 5 带 outlineLvl + 表注与表格 +
   页脚 PAGE 域恰在 1 个部件；Word 实测跨多页，越页渲图退 3 |
+| `heading-style.docx` | heading-style | 标题只带内置 Heading 样式、body 不写 `w:outlineLvl`：`l1` 计数落空而「标题缺 outlineLvl」也是 0，标题规格整段落空却全绿（外部评测 P1-1 的掩护效应） | 样式段 3（Heading 1×2 + Heading 2×1）、body 无 outlineLvl、无章式文本（免得和另一条判据混在一起）；`heading.style_only=3`，正确行为是 WARN + FAIL 合计 0 |
+| `chapter-outline.docx` | chapter-outline | 章式标题（第一章 / 第二章 / **第十章**）没带大纲级别，而 `is_heading` 的「第N章」一支曾因正则多拼右方括号永不匹配、字符集缺「十」，安全网恒 PASS | 3 个章式段全进 `outline_missing`（=3）、`style_only=0`；正确行为是判红退 1 |
+| `order-violation.docx` | normalize-fix | `pPr` 里 `jc` 排在 `spacing` 之前；总入口以前既修不了（`--fix` 不认）也不肯修（缺省被强制成 `--check`） | 2 段乱序 + 1 段正常（防「见段就报」）；`ppr_order_bad=2` |
+| `fill-cjk.docx` + `fill-cjk-values.json` | fill-cjk-token | 中文花括号占位符 `{{姓名}}`：TOKEN 只认 ASCII 时改动数报 0、退码 0、产物原样留着——静默空转 | 三种形态同框：中文 `{{姓名}}`、ASCII `{{dept}}`、带空格的 `{{ 职务 }}`（后者必须出「未识别占位形态 1 处」WARN）|
+| `deck-overflow.pptx` | pptx-com-rows | 真溢出＋真越界的幻灯片，用来抓「诊断行污染 stdout → `json.loads` 抛 → 两条版式断言整行消失只剩一句 WARN」 | 1 页 3 形状：小框塞 360 字（BoundHeight 远超框高）+ 一个甩到画布外的框；PowerPoint COM 实测两行都判红 |
 | `sample-formulas.xlsx` | recalc-relative-out、recalc-cached-probe | Excel 重算链的两个静默假绿：
   相对输出落别处却报成功；诊断串污染 stdout 让缓存时效探针恒「调用失败」 | 5 格含 3 公式；缓存由**真 Excel 重算**
   产出（openpyxl 写不了缓存值，伪造即失真）——生成需本机有 Excel＋pwsh，缺则该样本缺席、两格按缺样本 SKIP |
@@ -49,6 +54,9 @@ python tools/make_fixtures.py --check       # 只验形态，不改文件
 版面仍是 Word 定的）。所以只装 Word 的机器（非 DSH 环境）也能跑 thesis-e2e，
 不必设 `DOC_WORK_NODE` / `DOC_WORK_KIT_CLI`；两者都缺时这格 SKIP 而不是判红。
 `pymupdf` / `pdf2docx` / `rapidocr` / `python_docx` 按命令实际 import 的库标，缺库即 SKIP。
+`python_pptx` 是包名（import 名 `pptx`，两个写法都认）；`powerpnt` = PowerPoint COM，只被 pptx 的溢出/越界两条用到；
+`venv` / `py_alt` 只服务 `entry-interpreter` 格：前者要能开裸 venv 当替身，后者要候选序（`DOC_WORK_PYTHON` → 宿主捆绑 → PATH）里存在一个核心库齐的解释器——重解才可能成。
+名册的临时目录是**一格一清**（不是每步一清），所以同格内步骤之间可以接力上一步的产物。
 
 ## 加样本的规矩
 

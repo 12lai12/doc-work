@@ -20,6 +20,8 @@ FIGCAP = re.compile("^" + chr(0x56fe) + "\\s?" + NUM + "\\s?[-.\uff0e]\\s?[0-9]"
 TABCAP = re.compile("^" + chr(0x8868) + "\\s?" + NUM + "\\s?[-.\uff0e]\\s?[0-9]")   # 表n-m / 表A-1
 FIGTAG = re.compile(chr(0x56fe) + "\\s?" + NUM + "\\s?[-.\uff0e]\\s?[0-9]{1,2}")
 CODEISH = re.compile("[A-Za-z_][A-Za-z_0-9.]*\\s*[(.]|def |import |cv2|self|print|return|=")
+# 样式名判标题：Heading 1 / 标题 1（中英文版 Word 的内置标题样式名都落在这两类里）
+STYLE_HEAD = re.compile("^(" + "Heading" + "|" + chr(0x6807) + chr(0x9898) + ")\\s*[1-9]", re.I)
 
 # w:pPr 子元素必须按此定序（Word 对乱序会报错或不生效）
 ORDER = ["w:pStyle", "w:keepNext", "w:keepLines", "w:pageBreakBefore", "w:framePr",
@@ -79,8 +81,12 @@ def _ea(r):
 
 def m(p, i):
     out = {"i": i, "text": p.text.strip(), "size": None, "ea": None,
-           "bold": None, "jc": None, "lvl": None, "line": None, "lineRule": None,
+           "bold": None, "jc": None, "lvl": None, "style": None, "sname": None, "line": None, "lineRule": None,
            "flc": None, "tab": None, "ppr_ok": ppr_order(p._p)}
+    try:
+        out["sname"] = p.style.name        # 样式显示名：内置 Heading 排版的文档靠它才看得见标题
+    except Exception:
+        pass
     for r in p.runs:
         if (r.text or "").strip():
             if r.font.size is not None:
@@ -101,6 +107,9 @@ def m(p, i):
         ol = pp.find(qn("w:outlineLvl"))
         if ol is not None:
             out["lvl"] = ol.get(qn("w:val"))
+        ps = pp.find(qn("w:pStyle"))
+        if ps is not None:
+            out["style"] = ps.get(qn("w:val"))   # 样式名（Heading1 等）：标题走样式时 body 里没有 outlineLvl
         jc = pp.find(qn("w:jc"))
         if jc is not None:
             out["jc"] = jc.get(qn("w:val"))
@@ -120,9 +129,13 @@ def is_heading(t):
     for d in (chr(0x5e74), chr(0x6708), chr(0x65e5)):     # 封面日期行不是标题
         if d in t[:12]:
             return False
-    di = chr(0x4e00) + chr(0x4e8c) + chr(0x4e09) + chr(0x56db) + chr(0x4e94) + chr(0x516d) + chr(0x4e03) + chr(0x516b) + chr(0x4e5d)
-    pat = ("^(" + chr(0x7b2c) + "[" + di + "0-9]{1,3}" + chr(0x7ae0) +
-           "]|(?:" + chr(0x7b2c) + "[" + di + "0-9]{1,3}" + chr(0x8282) + ")|[0-9]{1,2}\\.[0-9]{1,2})")
+    # 中文数字要带「十/百」，否则「第十章」「第十八章」照样漏（同一支判据的另一半缺口）。
+    di = chr(0x4e00) + chr(0x4e8c) + chr(0x4e09) + chr(0x56db) + chr(0x4e94) + chr(0x516d) + chr(0x4e03) + chr(0x516b) + chr(0x4e5d) + chr(0x5341) + chr(0x767e)
+    # 三支：第N章 / 第N节 / N.N。旧写法在「章」后多拼了一个右方括号，正则把它当字面量，
+    # 于是第N章这一支永不匹配（2026-12-15 外部评测 P1-1：outline_missing 对章式标题恒为空）。
+    cn = "[" + di + "0-9]{1,3}"
+    pat = ("^(?:" + chr(0x7b2c) + cn + chr(0x7ae0) + "|" +
+           chr(0x7b2c) + cn + chr(0x8282) + "|[0-9]{1,2}\\.[0-9]{1,2})")
     return bool(re.match(pat, t))
 
 
@@ -366,6 +379,9 @@ def spec_of(path, strict=False):
     rows = [m(p, i) for i, p in enumerate(d.paragraphs)]
     l1 = [r for r in rows if r["lvl"] == "0" and r["text"]]
     l2 = [r for r in rows if r["lvl"] == "1" and r["text"]]
+    # 只靠内置标题样式、body 里没有 w:outlineLvl 的段落——本技能判标题认 outlineLvl，这类稿子的
+    # l1/l2 计数会整段落空（2026-12-15 外部评测 P1-1 的掩护效应），单列出来供 check 出声。
+    sh = [r for r in rows if r["sname"] and STYLE_HEAD.match(r["sname"]) and r["lvl"] is None and r["text"]]
     caps = [r for r in rows if FIGCAP.match(r["text"]) or TABCAP.match(r["text"])]
     toc = [r for r in rows if r["tab"] and r["text"] and re.search("[0-9]$", r["text"])]
     used = set([r["i"] for r in l1 + l2 + caps + toc])
@@ -398,7 +414,9 @@ def spec_of(path, strict=False):
         "heading": {"l1": {"count": len(l1), "size": mode([r["size"] for r in l1]),
                            "ea": mode([r["ea"] for r in l1]), "bold": mode([r["bold"] for r in l1])},
                     "l2": {"count": len(l2), "size": mode([r["size"] for r in l2]),
-                           "ea": mode([r["ea"] for r in l2]), "bold": mode([r["bold"] for r in l2])}},
+                           "ea": mode([r["ea"] for r in l2]), "bold": mode([r["bold"] for r in l2])},
+        "style_only": len(sh), "style_names": sorted({r["sname"] for r in sh})[:5],
+        "style_samples": [r["text"][:24] for r in sh][:4]},
         "body": {"count": len(body), "code_paras": len(code), "size": mode([r["size"] for r in body]),
                  "line": mode([r["line"] for r in body]), "lineRule": mode([r["lineRule"] for r in body]),
                  "firstLineChars": mode([r["flc"] for r in body]), "ea": mode([r["ea"] for r in body])},

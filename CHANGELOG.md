@@ -4,6 +4,37 @@
 
 ## 未发布
 
+## v0.1.7 - 2026-12-15
+
+按第四份外部评测报告（v0.1.6 实跑，自建对抗样本；结论「四类格式链路真实可用，但四条 P1 均属文档承诺与实现不符」）落实。四条 P1 全部复算成立、全部改到行为层，并按报告第七章补六格**反形态**样本——旧名册看不见它们的共同原因是样本形态与判据假设同形。
+
+### 修复
+
+- **章式标题安全网永久失配（P1-1）**：`collect_spec.py` 的 `is_heading` 用 `chr()` 逐字拼正则，「章」后多拼一个右方括号，正则把它当字面量，于是 `第N章` 一支永不匹配（实测 `第一章 绪论`→False、`第二节 方法`→True），`outline_missing` 对章式标题恒为空——「标题缺 outlineLvl」这条不变式永远 PASS。现整条改为非捕获交替 `^(?:第…章|第…节|N.N)`；顺带修同支字符集缺「十/百」导致 `第十章`/`第十八章` 也漏。
+- **样式型标题落空不再静默（P1-1 掩护效应）**：只带内置 Heading 样式、body 无 `w:outlineLvl` 的稿子，`heading.l1.count` 报 0 而 `outline_missing` 也 0，标题规格整段落空却全绿。现 `m()` 采 `pStyle`/样式显示名，spec 出 `heading.style_only` 与 `style_names`，`check` 在 l1 为 0 且 style_only>0 时打 `WARN 标题只带样式名 N 段` 并给改法。
+- **`normalize` 的「修」经总入口不可达（P1-2）**：入口按 argv 里有无 `--fix` 二选一——不带就强制 `--check`（只读），带了又把底层不认的 `--fix` 原样透传（`unrecognized arguments`），两条路都修不了。现缺省即修、`--check` 只查、`-o/--output` 一并转发；底层 `ooxml_normalize.py` 加 `--fix` 别名（与缺省等价）并让 `--check/--fix` 互斥，入口与底层参数集对齐。
+- **PPT 溢出/越界两条被诊断行吞掉（P1-3）**：`pptx_measure.ps1` 的 `GHOST_CLEAN` 用 `Write-Output` 落进 stdout，`pptx_check.py` 整段 `json.loads` 抛 `Extra data`，两条版式断言整行消失、只剩一句 WARN——真阳性被丢弃（与已修的 Excel 侧缺陷 B 同根因，当时只收了 xlsx）。现诊断改 `[Console]::Error.WriteLine`，消费端照 `xlsx_check.py` 只取首个 `{` 行；`word_measure.ps1` / `word_pagepng.ps1` 同型隐患一并收口，`render` 的 stderr 一并回显给用户。COM 不可用时的 WARN 文案加一句「两条本次未验，别当通过」。
+- **主入口与启动器解释器口径不一致（P1-4）**：捆绑优先只写在 `docwk.ps1`，而 SKILL.md 让 `python scripts/docwk.py` 当主入口——裸系统 Python 上照文档跑 `selftest` 直接红（实测 `-S` 模拟裸解释器：`No module named docx` 退 2）。现 `docwk.py` 内建同一候选序（`DOC_WORK_PYTHON` → 宿主捆绑 → PATH，商店 0 字节占位照淘汰），本解释器缺核心库时找一个齐库的**重跑一次**并打 `[PY]` 行，`DOC_WORK_REEXEC` 防环；没有齐库候选就原样跑，把缺库报成人话（不再挂在「这是脚本 bug」那句上）。`doctor`/`setup` 不参与重解。
+- **`doctor` 的 `PYLIBS` 逐库实测（P1-4 附带）**：以前只报库目录、不验库在不在，裸解释器被静默放行到 selftest 才炸。现打 `docx=ok pptx=MISS …` 并在缺库时给两条出路；顺带补 `PPT_COM` 行（pptx 两条版式判据的依赖面，以前无处可查）。
+- **子命令空参泄漏内部异常（P2-1）**：20 路子命令里 14 路空参打的是 `docwk 失败: IndexError: list index out of range`（退码 2 对但话不说清）。现在入口层按子命令校验（`NO_ARG_SUBS` 之外必须有位置参数），直接回显从顶部 docstring 取的该行用法。
+- **`fill` 对非 ASCII 占位符静默空转（P2-2）**：`TOKEN` 限定 `[A-Za-z0-9_]+`，模板写 `{{姓名}}` 时改动数 0、退码 0、产物原样留着——与本技能自己的零静默计数原则不自洽。现放宽为 `\w+`（中文占位符真替换），且形态像 `{{…}}` 却没被认下的段落打 `WARN 未识别占位形态 N 处`。
+- **名册能力探测首跑假阴性（P2-3）**：报告两次跑出「缺能力 pdf2docx / rapidocr」的 SKIP，同一解释器稍后实测两者都在。现探测失败先踢掉 `sys.modules` 里半途而废的同名包再试一次，两次都不过才认缺；SKIP 文案附上自查命令（`docwk.py doctor` 的 `PYLIBS` 逐库行）。
+  本轮满档实测又抓到一例同族：`doctor` 的 Word 试探刚收完 Office 进程，紧随其后的 `thesis-e2e` 就被判「缺能力 word」——COM 起进程连抛 80080005。现 COM 类能力（`word` / `excel` / `powerpnt`）给三次机会、间隔 6 秒，并在重试前作废同进程的 `_CAPS` 缓存（否则重试读的还是那个假 False）。
+- **`doctor` 不再替用户关 Word（顺手修的真隐患）**：它的 Word 通道试探在开头与 `finally` 各来一次 `Get-Process WINWORD | Stop-Process -Force`——无条件杀，等于把用户正编辑到一半的文档关掉且不保存。`word_measure.ps1` / `pptx_measure.ps1` / `xlsx_recalc.ps1` 早有「只收拾没有主窗口僵尸」的规矩，此处对齐（这也是上面那条 COM 假阴性的诱因之一）。
+- **维护脚本也会长字节码（顺手收 v0.1.5 那条的尾巴）**：`tools/make_fixtures.py` 回读形态时 import `collect_spec`/`docx_helpers`，却没置禁用位——并行的重生成把满档名册的 `pycache-hygiene` 格撞红（`RED … 步骤1 跑完技能树长出字节码: scripts`）。现同 `docwk.py` 置 `sys.dont_write_bytecode` 与环境变量，该格复绿；这也证明那格是真在跑的守门。
+- **名册执行器一格一清而非一步一清**：旧写法每步 `rmtree` 临时目录，`normalize → 复验` 这类跨步接力拿不到上一步产物（新格 `normalize-fix` 首跑就撞在这）。改为每格开头清一次，同格步骤共享目录。
+
+### 新增
+
+- **六格反形态名册**（报告第七章逐条落格）：`heading-style`、`chapter-outline`、`normalize-fix`、`fill-cjk-token`（quick）＋`pptx-com-rows`、`entry-interpreter`（full）。每格都靠新造的合成样本植入缺陷：`heading-style.docx`、`chapter-outline.docx`、`order-violation.docx`、`fill-cjk.docx` + `fill-cjk-values.json`、`deck-overflow.pptx`（生成器一并加形态断言与禁词回扫）。
+- **执行器两个新件**：`venvpy` 步型（用临时裸 venv 复现「PATH 上是裸 Python」的机器形态）与步骤级 `env`（null 表示该步要「没有这个变量」）；`{TMP}` 之外新增 `{PY}` 占位符。能力表补 `python_pptx`（包名，旧表有名字但 `_cap` 落到 `_has_module('python_pptx')` 必假——导入名是 `pptx`）、`powerpnt`、`venv`、`py_alt`。
+- `pycache-hygiene` 格补 `requires.caps`（生成器的名册一致性断言「除自证格外每格都标 caps」此前一直在静默 FAIL）。
+
+### 已知代价
+
+- `entry-interpreter` 格含 `doctor` 的 COM 探测与一次 selftest，满档跑约 2-3 分钟；quick 档不含它。
+- 报告建议的「Heading 样式型文档让 `l1` 计数非 0」我们**只做告警不做推断**：本技能判标题的口径是 `w:outlineLvl`，改成读样式链会让既有规格表大面积漂值，属破坏性变更，留待单独议版。
+
 ## v0.1.6 - 2026-12-15
 
 ### 修复

@@ -37,6 +37,11 @@ r"""生成 fixtures/ 下的合成替身样本（一条命令，幂等覆盖）�
 自证契约：逐份打印页数/字节数/形态计数，末尾 PASS/FAIL 合计；断言没过就是 FAIL，不静默通过。
 """
 import argparse, json, os, re, sys, zipfile
+# 本脚本稍后会 import 技能内模块（collect_spec / docx_helpers 等），不置禁用位就在 scripts/ 下长 __pycache__
+# ——与 v0.1.5 修掉的那批同源（py_compile 与顶层 import 都无视 PYTHONDONTWRITEBYTECODE 之外的写法），
+# 满档名册的 pycache-hygiene 格会把它撞红。置两位：本进程不写，派生子进程也不写。
+sys.dont_write_bytecode = True
+os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.normpath(os.path.join(HERE, ".."))
@@ -563,6 +568,19 @@ class Kit:
                 r.font.size = self.Pt(10.5)
         return t
 
+    def styled(self, doc, text, style_name, size=None, ea="宋体"):
+        r"""按内置样式排版（Heading 1 / Heading 2）：pPr 里只有 pStyle，body 不写 w:outlineLvl。"""
+        p = doc.add_paragraph(text)
+        try:
+            p.style = doc.styles[style_name]
+        except KeyError:
+            pass        # 模板没这个样式就退回 Normal，形态由 verify() 的计数断言兜住
+        for r in p.runs:
+            if size:
+                r.font.size = self.Pt(size)
+            r._element.get_or_add_rPr().get_or_add_rFonts().set(self.qn("w:eastAsia"), ea)
+        return p
+
     def field(self, p, instr, result="1"):
         """段落里放真域（PAGE / TOC），不是手打数字——量页与目录回填都只认域。"""
         r = p.add_run()
@@ -579,6 +597,98 @@ class Kit:
         return r
 
 
+
+# -------------------------------------- 样本六~十：2026-12-15 外部评测第四轮的反形态样本
+# 四条 P1 有个共同结构：自带样本形态与判据假设同形，于是名册全绿而缺口长存。这几份专门反着造。
+
+def build_heading_style(x, out):
+    r"""标题全靠内置 Heading 样式、body 不写 w:outlineLvl。
+
+    翻过的车（外部评测 P1-1 的掩护效应）：本技能判标题只认 w:outlineLvl，这类稿子
+    heading.l1.count 报 0，而「标题缺 outlineLvl」不变式又恰好为 0——标题规格整段落空却全绿。
+    正确行为：check 出「标题只带样式名」WARN，spec 给 heading.style_only 计数。"""
+    doc = x.docx.Document()
+    x.page_a4(doc)
+    x.para(doc, PERSON + "示例稿（样式标题）", size=18, ea="黑体", center=True, bold=True)
+    x.styled(doc, "示例概述", "Heading 1", size=16, ea="黑体")
+    x.para(doc, "本段说明示例内容全部为合成假信息，正文按 " + ORG + " 口径撰写。", size=12, first_chars=200)
+    x.styled(doc, "示例要点", "Heading 2", size=14, ea="黑体")
+    x.para(doc, "要点正文同样为合成内容。", size=12, first_chars=200)
+    x.styled(doc, "示例结论", "Heading 1", size=16, ea="黑体")
+    x.para(doc, "结论正文同样为合成内容。", size=12, first_chars=200)
+    doc.save(out)
+
+
+def build_chapter_outline(x, out):
+    r"""章式标题（第一章 / 第二章 / 第十章）写得像标题，却没带任何大纲级别。
+
+    翻过的车（外部评测 P1-1）：is_heading 的「第N章」一支因正则多拼一个右方括号而永不匹配，
+    于是 outline_missing 对章式标题恒为空，那条安全网永远 PASS。顺带旧字符集缺「十」，
+    「第十章」也漏。正确行为：outline_missing 抓到这些段，check 判 FAIL 并退 1。"""
+    doc = x.docx.Document()
+    x.page_a4(doc)
+    for t in ("第一章 示例总述", "第二章 示例方法", "第十章 示例结果"):
+        x.para(doc, t, size=16, ea="黑体", bold=True)
+        x.para(doc, "该章正文为合成假信息，仅用于验证判据形态。", size=12, first_chars=200)
+    doc.save(out)
+
+
+def build_order_violation(x, out):
+    r"""pPr 子元素故意乱序：jc 排在 spacing 之前。
+
+    用途（外部评测 P1-2）：normalize 经总入口必须能修——旧转发把不带 --fix 的调用一律按
+    --check 送下去，带 --fix 又撞上不认这旗标的底层，于是「修」经入口不可达。"""
+    doc = x.docx.Document()
+    x.page_a4(doc)
+    for txt in ("定序违规段：对齐写在行距之前。", "第二段同样乱序。"):
+        p = doc.add_paragraph()
+        pp = p._p.get_or_add_pPr()
+        pp.append(x.el("jc", val="left"))          # 故意 append 而非 ins()：jc 应排在 spacing 之后
+        pp.append(x.el("spacing", line=360, lineRule="auto"))
+        p.add_run(txt)
+    x.para(doc, "本段定序正常，用来确认判据不是见段就报。", size=12, first_chars=200)
+    doc.save(out)
+
+
+def build_fill_template(x, out):
+    r"""中文占位符模板，外加一条带空格的畸形占位。
+
+    翻过的车（外部评测 P2-2）：TOKEN 只认 ASCII，模板写中文花括号时改动数报 0、退码 0、
+    产物里占位符原样留着——静默空转。正确行为：中文 token 正常替换；形态像 token 却没认下的
+    必须打「未识别占位形态 N 处」。"""
+    doc = x.docx.Document()
+    x.page_a4(doc)
+    x.para(doc, "填写：{{姓名}}　　编号：{{dept}}", size=12)
+    x.para(doc, "单位：" + "{{单位}}", size=12)
+    x.para(doc, "职务：{{ 职务 }}", size=12)      # 花括号内带空格，故意留一条未识别形态
+    doc.save(out)
+
+
+FILL_VALUES = {"姓名": PERSON, "单位": ORG, "dept": "示例部"}
+
+
+def build_deck(path):
+    r"""一页里塞两处真缺陷：文字量远超框高（溢出）+ 形状甩到画布外（越界）。
+
+    用途（外部评测 P1-3）：pptx_measure.ps1 的 GHOST_CLEAN 诊断曾与 JSON 同行落 stdout，
+    消费方整段 json.loads 抛 Extra data，两条版式断言整行消失只剩一句 WARN——真阳性被吞。"""
+    pptx = _imp("pptx", "造溢出/越界幻灯片", required=False)
+    if pptx is None:
+        note("造 deck-overflow.pptx", "本机无 python-pptx，跳过（名册 pptx-com-rows 按缺样本 SKIP）")
+        return None
+    from pptx.util import Inches, Pt
+    prs = pptx.Presentation()
+    s = prs.slides.add_slide(prs.slide_layouts[5])
+    tb = s.shapes.add_textbox(Inches(1), Inches(1), Inches(2.2), Inches(0.22))
+    tf = tb.text_frame
+    tf.word_wrap = True
+    tf.text = "示例正文" * 90                      # 小框塞大段文字：BoundHeight 必然超框高
+    for pgh in tf.paragraphs:
+        for rr in pgh.runs:
+            rr.font.size = Pt(14)
+    s.shapes.add_textbox(Inches(8.6), Inches(0.4), Inches(3.0), Inches(0.6)).text_frame.text = "越界框"
+    prs.save(path)
+    return path
 
 def build_formulas(out_dir, path):
     r"""造「带公式且缓存新鲜」的合成 Excel 样本：openpyxl 写公式形态（无缓存），再经真 Excel 重算存副本——
@@ -628,6 +738,21 @@ def gen(out):
         p = os.path.join(out, name)
         fn(x, p)
         jobs.append((name, p))
+    # 第四轮外部评测（P1-1/P1-2/P2-2/P1-3）的反形态样本：判据以前看不见的那些形态
+    for name, fn in (("heading-style.docx", build_heading_style),
+                     ("chapter-outline.docx", build_chapter_outline),
+                     ("order-violation.docx", build_order_violation),
+                     ("fill-cjk.docx", build_fill_template)):
+        p = os.path.join(out, name)
+        fn(x, p)
+        jobs.append((name, p))
+    vp = os.path.join(out, "fill-cjk-values.json")
+    open(vp, "w", encoding="utf-8").write(json.dumps(FILL_VALUES, ensure_ascii=False, indent=1) + chr(10))
+    jobs.append(("fill-cjk-values.json", vp))
+    dp = build_deck(os.path.join(out, "deck-overflow.pptx"))
+    if dp:
+        jobs.append(("deck-overflow.pptx", dp))
+
     xp = build_formulas(out, os.path.join(out, "sample-formulas.xlsx"))
     if xp:
         jobs.append(("sample-formulas.xlsx", xp))
@@ -636,7 +761,9 @@ def gen(out):
 
 def verify(out, pymupdf, pypdf):
     docx = _imp("docx", "回读 docx 形态")
-    files = ["form-baseline.docx", "sample-report.docx", "resume.pdf", "pdf-broken-xref.pdf"]
+    files = ["form-baseline.docx", "sample-report.docx", "resume.pdf", "pdf-broken-xref.pdf",
+             "heading-style.docx", "chapter-outline.docx", "order-violation.docx",
+             "fill-cjk.docx", "fill-cjk-values.json"]
     total = 0
     present = 0
     for f in files:
@@ -648,7 +775,7 @@ def verify(out, pymupdf, pypdf):
         kb = os.path.getsize(p)
         total += kb
         note("体积 " + f, "%.1f KB" % (kb / 1024.0))
-    say("四份主样本齐活", present == len(files), "在场 %d/%d 合计 %.1f KB" % (present, len(files), total / 1024.0))
+    say("主样本齐活", present == len(files), "在场 %d/%d 合计 %.1f KB" % (present, len(files), total / 1024.0))
     p = os.path.join(out, "sample-formulas.xlsx")
     if os.path.exists(p):
         note("体积 sample-formulas.xlsx", "%.1f KB" % (os.path.getsize(p) / 1024.0))
@@ -664,6 +791,74 @@ def verify(out, pymupdf, pypdf):
     else:
         note("sample-formulas.xlsx", "不在场（生成需 Excel COM）；名册 recalc 两格将按缺样本 SKIP")
     say("总体积 <=1MB", total <= SIZE_CAP, "合计 %.1f KB / 上限 1024 KB" % (total / 1024.0))
+
+    # 新样本必须真带那个「会翻车的形态」——形态不在，名册格就是假绿
+    try:
+        import collect_spec
+    except Exception as ie:
+        say("反形态样本可回读", False, "import collect_spec 失败: %s" % ie)
+        collect_spec = None
+    if collect_spec:
+        for nm, fn_chk, desc in (
+            ("heading-style.docx",
+             lambda s: s["heading"]["l1"]["count"] == 0 and s["heading"]["style_only"] >= 3 and not s["outline_missing"],
+             "l1 落空且 style_only 在场且章判据不误伤"),
+            ("chapter-outline.docx",
+             lambda s: len(s["outline_missing"]) >= 3 and not s["heading"]["style_only"],
+             "章式标题全部进 outline_missing"),
+            ("order-violation.docx",
+             lambda s: len(s["ppr_order_bad"]) >= 2,
+             "pPr 定序违规段在场"),
+        ):
+            fp = os.path.join(out, nm)
+            if not os.path.exists(fp):
+                say("样本形态 " + nm, False, "缺文件")
+                continue
+            try:
+                sp = collect_spec.spec_of(fp)
+                say("样本形态 " + nm + " " + desc, fn_chk(sp),
+                    "l1=%s style_only=%s outline_missing=%s 乱序=%s" % (
+                    sp["heading"]["l1"]["count"], sp["heading"]["style_only"],
+                    len(sp["outline_missing"]), len(sp["ppr_order_bad"])))
+            except Exception as se:
+                say("样本形态 " + nm, False, "回读异常 %s" % se)
+        fc = os.path.join(out, "fill-cjk.docx")
+        if os.path.exists(fc):
+            try:
+                zf = zipfile.ZipFile(fc)
+                raw = zf.read("word/document.xml").decode("utf-8", "ignore")
+                zf.close()
+                say("样本形态 fill-cjk.docx 三种占位齐",
+                    "{{姓名}}" in raw and "{{dept}}" in raw and "{{ 职务 }}" in raw,
+                    "中文=%s ASCII=%s 带空格=%s" % ("{{姓名}}" in raw, "{{dept}}" in raw, "{{ 职务 }}" in raw))
+            except Exception as fe:
+                say("样本形态 fill-cjk.docx", False, "回读异常 %s" % fe)
+        for nm in ("heading-style.docx", "chapter-outline.docx", "order-violation.docx",
+                   "fill-cjk.docx", "deck-overflow.pptx"):
+            fp2 = os.path.join(out, nm)
+            if not os.path.exists(fp2):
+                continue
+            try:
+                z2 = zipfile.ZipFile(fp2)
+                t2 = " ".join(z2.read(n).decode("utf-8", "ignore") for n in z2.namelist() if n.endswith(".xml"))
+                z2.close()
+                hits = [w for w in BANNED if w in t2]
+                say("%s 无原项目词" % nm, not hits, "命中=%s" % hits if hits else "回扫干净")
+            except Exception as be:
+                say("%s 无原项目词" % nm, False, "回读异常 %s" % be)
+
+        dk = os.path.join(out, "deck-overflow.pptx")
+        if os.path.exists(dk):
+            try:
+                import pptx as _pp
+                pr = _pp.Presentation(dk)
+                say("样本形态 deck-overflow.pptx 两缺陷形状在场",
+                    len(pr.slides) == 1 and len(pr.slides[0].shapes) >= 3,
+                    "页数=%s 形状=%s" % (len(pr.slides), len(pr.slides[0].shapes)))
+            except Exception as pe:
+                say("样本形态 deck-overflow.pptx", False, "回读异常 %s" % pe)
+        else:
+            note("deck-overflow.pptx", "不在场（本机无 python-pptx）；名册 pptx-com-rows 按缺样本 SKIP")
 
     p = os.path.join(out, "resume.pdf")
     if os.path.exists(p):
@@ -740,7 +935,7 @@ def verify(out, pymupdf, pypdf):
                  if c["id"] != "assertions-bite" and not (c.get("requires") or {}).get("caps")]
         say("除自证格外每格都标 requires.caps", not nocap, "未标=%s" % nocap)
         known = {"word", "kit", "soffice", "pymupdf", "pdf2docx", "pypdf", "rapidocr",
-                 "python_docx", "openpyxl", "python_pptx", "excel"}
+                 "python_docx", "openpyxl", "python_pptx", "excel", "powerpnt", "venv", "py_alt"}
         used = sorted({x for c in cells for cap in (c.get("requires") or {}).get("caps", []) for x in cap.split("|") if x})   # 复合写法 kit|pymupdf 拆开对账（_cap 同口径）
         bad = [c for c in used if c not in known]
         say("requires.caps 全在能力表内", not bad, "不认识=%s 已标=%s" % (bad, used))

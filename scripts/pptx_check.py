@@ -72,10 +72,14 @@ def com_measure(path):
     try:
         p = subprocess.run(['pwsh', '-NoProfile', '-File', ps1, '-Path', path],
                            capture_output=True, timeout=180)
-        out = (p.stdout or b'').decode('utf-8', 'ignore').strip()
-        if p.returncode != 0 or not out.startswith('{'):
-            return None, 'COM 不可用（受限沙箱或未装 PowerPoint）：' + out[:120]
-        d = json.loads(out)
+        txt = (p.stdout or b'').decode('utf-8', 'ignore').strip()
+        # stdout 契约：只取首个以 { 开头的行——诊断一律走 stderr（外部评测 P1-3：诊断行曾把整段
+        # json.loads 挤成 Extra data，两条版式断言整行消失却只留一句 WARN）。照 xlsx_check 的收口写法。
+        first = next((ln.strip() for ln in txt.splitlines() if ln.strip().startswith('{')), '')
+        if p.returncode != 0 or not first:
+            err_tail = (p.stderr or b'').decode('utf-8', 'ignore').strip()
+            return None, 'COM 不可用（受限沙箱或未装 PowerPoint）：' + (txt or err_tail)[:120]
+        d = json.loads(first)
         if d.get('error'):
             return None, 'COM 报错：' + str(d['error'])[:120]
         return d, None
@@ -150,7 +154,7 @@ def main(argv):
     else:
         m, err = com_measure(src)
         if m is None:
-            add('WARN', 'COM 量测', err or '不可用')
+            add('WARN', 'COM 量测', (err or '不可用') + '——「文字溢出/形状越界」两条本次未验，别当通过')
         else:
             add('PASS' if not m['overflow'] else 'FAIL', '文字溢出=0',
                 '' if not m['overflow'] else '; '.join('p%d %s h=%s<bound %s' %

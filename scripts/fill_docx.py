@@ -12,7 +12,9 @@ from docx import Document
 from docx.oxml.ns import qn
 
 NL = chr(10)
-TOKEN = r"[{][{]([A-Za-z0-9_]+)[}][}]"
+# \w 在 py3 里含中日韩汉字，所以中文占位符名同样认（外部评测 P2-2：旧写法只限 ASCII，
+# 模板写 {{姓名}} 时改动数报 0、退码 0，产物里占位符原样留着——静默空转）。
+TOKEN = r"[{][{](\w+)[}][}]"
 
 
 def rpr_sig(run):
@@ -89,6 +91,10 @@ def fill_tokens(doc, mapping, report):
         merge_runs(p)
         hits = re.findall(TOKEN, p.text)
         if not hits:
+            if '{{' in p.text or '}}' in p.text:
+                # 形态像占位符却没被判据认下（含空格、全角括号、跨 run 拆断等）：出声并报计数，
+                # 与本技能「零静默计数」原则一致（外部评测 P2-2）
+                report.append(("token", "未识别占位形态", p.text.strip()[:40]))
             continue
         new = re.sub(TOKEN, lambda mm: str(mapping[mm.group(1)]) if mm.group(1) in mapping else mm.group(0), p.text)
         if new == p.text:
@@ -163,6 +169,9 @@ def main(argv):
         n = apply_packs(doc, data if isinstance(data, list) else data.get("packs", []), report)
     else:
         n = fill_tokens(doc, data, report)
+    _unk = [r for r in report if r[1] == '未识别占位形态']
+    if _unk:
+        print("WARN 未识别占位形态 %d 处（形态像 {{...}} 却没被认成 token，多半含空格或全角符号——改名或去掉空格，别当没看见）" % len(_unk))
     print(("DRY-RUN " if dry else "APPLY ") + "改动 " + str(n) + " 处")
     for r in report:
         print("  " + r[0] + " | " + r[1] + " | " + r[2])

@@ -8,7 +8,8 @@ CT_PPr / CT_RPr / CT_TblPr 的规定顺序，Word 会静默忽略违序元素（
 用法：
   python ooxml_normalize.py 文件.docx            # 就地规范化（写回）
   python ooxml_normalize.py 文件.docx --check    # 只检查，不写；有违规退出码 1
-  python ooxml_normalize.py 文件.docx -o 另存.docx
+  python ooxml_normalize.py 文件.docx -o 另存.docx    # 修完另存，不动原件
+python ooxml_normalize.py 文件.docx --fix      # 与缺省等价：显式声明「要修」（旗标为对齐总入口而加）
 幂等：重复执行不会再次改动。
 """
 import sys, zipfile, os, argparse, shutil
@@ -62,7 +63,13 @@ def main():
     ap.add_argument("input")
     ap.add_argument("-o", "--output", help="另存路径；缺省就地覆盖")
     ap.add_argument("--check", action="store_true", help="只检查不修改")
+    ap.add_argument("--fix", action="store_true",
+                    help="显式声明「要修」。缺省行为本来就是修，这个旗标只为与总入口 docwk.py normalize 的参数集对齐"
+                         "（2026-12-15 外部评测 P1-2：入口透传 --fix 而底层不认，导致「修」经入口不可达）")
     a = ap.parse_args()
+    if a.check and a.fix:
+        print("--check 与 --fix 互斥（前者只查、后者只修）")
+        return 2
     if not os.path.exists(a.input):
         print("找不到文件: %s" % a.input)
         return 2
