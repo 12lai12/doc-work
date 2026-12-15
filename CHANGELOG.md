@@ -22,6 +22,7 @@
   本轮满档实测又抓到一例同族：`doctor` 的 Word 试探刚收完 Office 进程，紧随其后的 `thesis-e2e` 就被判「缺能力 word」——COM 起进程连抛 80080005。现 COM 类能力（`word` / `excel` / `powerpnt`）给三次机会、间隔 6 秒，并在重试前作废同进程的 `_CAPS` 缓存（否则重试读的还是那个假 False）。三处 COM 探测（Word/Excel/PowerPoint）起进程前**先收拾没有主窗口的僵尸**——本机实测反复试探会积到 6 个无主 WINWORD，此后新起的 COM 实例直接挂到超时，名册就连着假 SKIP（有窗口的一律不碰，与三个 ps1 同规矩）。
 - **`doctor` 不再替用户关 Word（顺手修的真隐患）**：它的 Word 通道试探在开头与 `finally` 各来一次 `Get-Process WINWORD | Stop-Process -Force`——无条件杀，等于把用户正编辑到一半的文档关掉且不保存。`word_measure.ps1` / `pptx_measure.ps1` / `xlsx_recalc.ps1` 早有「只收拾没有主窗口僵尸」的规矩，此处对齐（这也是上面那条 COM 假阴性的诱因之一）。
 - **维护脚本也会长字节码（顺手收 v0.1.5 那条的尾巴）**：`tools/make_fixtures.py` 回读形态时 import `collect_spec`/`docx_helpers`，却没置禁用位——并行的重生成把满档名册的 `pycache-hygiene` 格撞红（`RED … 步骤1 跑完技能树长出字节码: scripts`）。现同 `docwk.py` 置 `sys.dont_write_bytecode` 与环境变量，该格复绿；这也证明那格是真在跑的守门。
+- **僵尸判据放宽到「应用壳窗口」（同一根因的第二半）**：只按 `MainWindowTitle` 为空判僵尸不够——被半路杀掉的自动化实例常留一个标题就叫 `Microsoft Word` / `Word` / `Excel` / `PowerPoint` 的空壳窗口，它占住 Office 单实例语义，让后续 `New-Object` 挂到超时（本机实测：这么攒下 6 个 WINWORD 后，名册 `thesis-e2e` 连吃「缺能力 word」假 SKIP；清到 0 后单次探测 11.9s 即 `WORD=16.0`）。现四个 ps1 与三处能力探测、`doctor` 的清理段一律判「空标题 **或** 标题无 ` - ` 且正好是应用名」。**真开着文档的窗口标题必带「 - 」，一个不碰**；代价是用户停在 Word 起始页（未开任何文档）时会被收拾掉——那里没有未保存内容。
 - **名册执行器一格一清而非一步一清**：旧写法每步 `rmtree` 临时目录，`normalize → 复验` 这类跨步接力拿不到上一步产物（新格 `normalize-fix` 首跑就撞在这）。改为每格开头清一次，同格步骤共享目录。
 
 ### 新增

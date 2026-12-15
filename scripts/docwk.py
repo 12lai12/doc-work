@@ -277,7 +277,7 @@ def _has_word_com():
             # 起进程前先收拾无主窗口的 Word 僵尸（本机实测积到 6 个时，新起的 COM 实例会挂到超时——
             # 名册因此偶发「缺能力 word」假 SKIP）。有窗口的一个不碰。
             rc, out, err = run_capture([PS_SHELL, '-NoProfile', '-Command',
-                                        '@(Get-Process WINWORD -EA SilentlyContinue | Where-Object { [string]::IsNullOrWhiteSpace($_.MainWindowTitle) }) | Stop-Process -Force; Start-Sleep -Milliseconds 400;'
+                                        '@(Get-Process WINWORD -EA SilentlyContinue | Where-Object { [string]::IsNullOrWhiteSpace($_.MainWindowTitle) -or ($_.MainWindowTitle -match "^(?i)(Microsoft )?(Word|Excel|PowerPoint)$") }) | Stop-Process -Force; Start-Sleep -Milliseconds 400;'
                                         + 'try{$w=New-Object -ComObject Word.Application;$v=$w.Version;$w.Quit();'
                                         '[System.Runtime.InteropServices.Marshal]::ReleaseComObject($w)|Out-Null;'
                                         'Write-Output ("WORD="+$v)}catch{Write-Output "NOWORD"}'], timeout=90)
@@ -760,7 +760,7 @@ def _has_excel_com():
     if os.name == 'nt':
         try:
             rc, out, err = run_capture([PS_SHELL, '-NoProfile', '-Command',
-                                        '@(Get-Process EXCEL -EA SilentlyContinue | Where-Object { [string]::IsNullOrWhiteSpace($_.MainWindowTitle) }) | Stop-Process -Force; Start-Sleep -Milliseconds 400;'
+                                        '@(Get-Process EXCEL -EA SilentlyContinue | Where-Object { [string]::IsNullOrWhiteSpace($_.MainWindowTitle) -or ($_.MainWindowTitle -match "^(?i)(Microsoft )?(Word|Excel|PowerPoint)$") }) | Stop-Process -Force; Start-Sleep -Milliseconds 400;'
                                         + 'try{$x=New-Object -ComObject Excel.Application;$v=$x.Version;$x.Quit();'
                                         '[System.Runtime.InteropServices.Marshal]::ReleaseComObject($x)|Out-Null;'
                                         'Write-Output ("EXCEL="+$v)}catch{Write-Output "NOEXCEL"}'], timeout=90)
@@ -779,7 +779,7 @@ def _has_ppt_com():
     if os.name == 'nt':
         try:
             rc, out, err = run_capture([PS_SHELL, '-NoProfile', '-Command',
-                                        '@(Get-Process POWERPNT -EA SilentlyContinue | Where-Object { [string]::IsNullOrWhiteSpace($_.MainWindowTitle) }) | Stop-Process -Force; Start-Sleep -Milliseconds 400;'
+                                        '@(Get-Process POWERPNT -EA SilentlyContinue | Where-Object { [string]::IsNullOrWhiteSpace($_.MainWindowTitle) -or ($_.MainWindowTitle -match "^(?i)(Microsoft )?(Word|Excel|PowerPoint)$") }) | Stop-Process -Force; Start-Sleep -Milliseconds 400;'
                                         + 'try{$p=New-Object -ComObject PowerPoint.Application;$v=$p.Version;$p.Quit();'
                                         '[System.Runtime.InteropServices.Marshal]::ReleaseComObject($p)|Out-Null;'
                                         'Write-Output ("PPT="+$v)}catch{Write-Output "NOPPT"}'], timeout=90)
@@ -804,11 +804,11 @@ def cmd_doctor(argv):
     # word_measure.ps1 / pptx_measure.ps1 早有「有窗口＝你在用，绝不代你关」的规矩，此处对齐（顺带： blanket kill 之后紧跟的 COM 起进程常抛 80080005，名册会被误判缺能力）。
     try:
         rc, out, err = run_capture([PS_SHELL, '-NoProfile', '-Command',
-                                    '$ErrorActionPreference="Stop"; @(Get-Process WINWORD -EA SilentlyContinue | Where-Object { [string]::IsNullOrWhiteSpace($_.MainWindowTitle) }) | Stop-Process -Force;'
+                                    '$ErrorActionPreference="Stop"; @(Get-Process WINWORD -EA SilentlyContinue | Where-Object { [string]::IsNullOrWhiteSpace($_.MainWindowTitle) -or ($_.MainWindowTitle -match "^(?i)(Microsoft )?(Word|Excel|PowerPoint)$") }) | Stop-Process -Force;'
                                     'try{$w=New-Object -ComObject Word.Application;$v=$w.Version;$w.Quit();'
                                     '[System.Runtime.InteropServices.Marshal]::ReleaseComObject($w)|Out-Null;'
                                     'Write-Output ("WORD="+$v)}catch{Write-Output ("WORDFAIL="+$_.Exception.Message)}'
-                                    'finally{@(Get-Process WINWORD -EA SilentlyContinue | Where-Object { [string]::IsNullOrWhiteSpace($_.MainWindowTitle) }) | Stop-Process -Force}'], timeout=120)
+                                    'finally{@(Get-Process WINWORD -EA SilentlyContinue | Where-Object { [string]::IsNullOrWhiteSpace($_.MainWindowTitle) -or ($_.MainWindowTitle -match "^(?i)(Microsoft )?(Word|Excel|PowerPoint)$") }) | Stop-Process -Force}'], timeout=120)
         res['word_com'] = 'ok ' + (out.strip().split('WORD=')[-1] if 'WORD=' in out else 'unknown') if 'WORD=' in out else 'blocked'
         res['word_detail'] = (out + err).strip()[:120]
     except Exception as e:

@@ -15,7 +15,13 @@ if (-not [System.IO.Path]::IsPathRooted($Out)) { $Out = Join-Path (Get-Location)
 
 function Stop-GhostOfficeProcess([string]$name) {
   # 只收拾没有主窗口的残留实例（脚本崩了留下的僵尸）；有窗口＝你自己正开着文档，绝不代你关
-  $g = @(Get-Process $name -ErrorAction SilentlyContinue | Where-Object { [string]::IsNullOrWhiteSpace($_.MainWindowTitle) })
+  # 僵尸＝无主窗口，或窗口标题只是应用壳（"Microsoft Word"/"Word"/"Excel"/"PowerPoint"＝没打开任何文档）。
+  # 真开着文档的窗口标题必带「 - 」，一个不碰。只判空标题不够：被半路杀掉的自动化实例常留一个壳窗口，
+  # 它占住 Office 的单实例语义，让后续 New-Object 挂到超时——2026-12-15 满档名册的假 SKIP 就是这么来的。
+  $g = @(Get-Process $name -ErrorAction SilentlyContinue | Where-Object {
+    [string]::IsNullOrWhiteSpace($_.MainWindowTitle) -or
+    ($_.MainWindowTitle -notmatch ' - ' -and $_.MainWindowTitle -match '^(?i)(Microsoft )?(Word|Excel|PowerPoint)$')
+  })
   if ($g.Count -gt 0) { [Console]::Error.WriteLine("GHOST_CLEAN=" + $name + " x" + $g.Count); $g | Stop-Process -Force -ErrorAction SilentlyContinue }  # 缺陷B（2026-12-15）：诊断走 stderr，stdout 只留 JSON 契约行
 }
 
