@@ -11,6 +11,7 @@ r"""doc-work 技能自身的守门：把「这个 skill 该怎么长」变成机
   7. 发布卫生：全仓不许出现某台机器的痕迹（用户目录、盘符路径、宿主专有目录、真实姓名）
   8. 依赖耦合：脚本 import 的第三方模块名，requirements.txt 里必须有能装上它的包名（照清单装完名册不该红）
   9. 外壳编码：含非 ASCII 的 .ps1 必须带 UTF-8 BOM，否则 Windows 自带的 PowerShell 5.1 直接解析报错
+  10. 字节码卫生：技能树内不得残留 __pycache__/ 或 .pyc——12-15 外部验收实测任何脚本 import 即在装出的副本里长 .pyc，安装统计与孤儿清理全失真
   WARN（不影响退出码）：行数预算 SKILL.md<=140、pitfalls<=90
   自用副本跑判据加 --private：跳过 7（发布卫生）、把 2b（项目个案词）降为 WARN——通用性约束只对发布出去的那份有意义
 
@@ -145,11 +146,14 @@ def main(argv):
         if not re.search(r'docwk\.py|\w+\.(py|ps1)', pl):
             fails.append('探针不可执行（没写命令）: ' + pl.strip()[:50])
 
-    # 3c 语法自检：改脚本最容易留下半截文件，编译不过就根本跑不起来
-    import py_compile
+    # 3c 语法自检：改脚本最容易留下半截文件，编译不过就根本跑不起来。
+    # 用内存编译而非 py_compile.compile()——后者无视 PYTHONDONTWRITEBYTECODE/sys.dont_write_bytecode，
+    # 会在 scripts/__pycache__ 落一整套 .pyc（12-15 外部验收问题3 的现场即本判据自造，22 个）。
+    n_compile = 0
     for f in glob.glob(os.path.join(scripts, '*.py')):
         try:
-            py_compile.compile(f, doraise=True)
+            compile(open(f, encoding='utf-8').read(), f, 'exec')
+            n_compile += 1
         except Exception as e:
             fails.append('脚本编译不过 %s: %s' % (os.path.basename(f), str(e).splitlines()[0][:60]))
 
@@ -234,6 +238,18 @@ def main(argv):
             continue
         fails.append('外壳编码: %s 含非 ASCII 但缺 UTF-8 BOM（powershell 5.1 会解析崩，pwsh 才正常）' % os.path.basename(f))
 
+    # 10 字节码卫生：装出去的副本必须干净——判据 7 的 os.walk 刻意跳过 __pycache__（不扫其内容），
+    # 但残留本身即污染安装统计与孤儿清理，这里单独点名计数（--private 照查：本地副本同样不许带）。
+    pyc = 0
+    for root in { skill, scripts }:
+        for dp, dn, fns in os.walk(root):
+            found = '__pycache__' in dn or any(x.endswith('.pyc') for x in fns)
+            dn[:] = [d for d in dn if d not in ('_tmp', '.git', 'fixtures', 'tools', '.github', '__pycache__')]
+            if found:
+                pyc += 1
+    if pyc:
+        fails.append('字节码卫生: 树内残留 %d 处 __pycache__/.pyc——删除并确认解释器带 PYTHONDONTWRITEBYTECODE（docwk.ps1/docwk.py 已置）' % pyc)
+
     # WARN 行数预算
     n_sk = sk.count(NL) + 1
     n_pit = pit.count(NL) + 1
@@ -244,7 +260,7 @@ def main(argv):
 
     print('SCANNED refs=%d templates=%d pitfall_entries=%d scripts=%d indexed=%d' %
           (len(refs), len(tmpl), len(entries), n_scripts, indexed))
-    print('COUPLED deps=%d 已声明=%d ps1=%d 带BOM=%d' % (len(deps), len([d for d in deps]), ps1, bom))
+    print('COUPLED deps=%d 已声明=%d ps1=%d 带BOM=%d pyc=%d 内存编译=%d' % (len(deps), len([d for d in deps]), ps1, bom, pyc, n_compile))
     print('SIZE SKILL=%d行 pitfalls=%d行' % (n_sk, n_pit))
     for w in warns:
         print('WARN ' + w)

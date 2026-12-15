@@ -34,6 +34,8 @@ if (-not $py) {
   exit 2
 }
 $env:PYTHONIOENCODING = 'utf-8'
+# 2026-12-15 外部验收问题3：技能目录被 import 长 __pycache__（装出去的副本统计失真、升级时多一堆孤儿）——启动器统一禁写字节码
+$env:PYTHONDONTWRITEBYTECODE = '1'
 try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch {}
 Write-Output ('PY=' + $py + ' (' + $ver + ')')
 & $py (Join-Path $PSScriptRoot 'docwk.py') @args

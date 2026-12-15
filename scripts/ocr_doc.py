@@ -55,7 +55,7 @@ def main():
     try:
         import pymupdf
     except ImportError as e:
-        print("FAIL: 缺常驻库 pymupdf（%s）——按 environment.md 重装配方补，别现场 pip" % e)
+        print("FAIL: 缺常驻库 pymupdf（%s）——一键补: python scripts/docwk.py setup --core（配方见 references/environment.md）" % e)
         return 3
     RapidOCR = None
     OCR_MOD = None
@@ -69,7 +69,7 @@ def main():
         except ImportError:
             pass
     if RapidOCR is None:
-        print("FAIL: 缺常驻库 rapidocr（新名 rapidocr / 旧名 rapidocr_onnxruntime 都试过）——按 environment.md 重装配方补，别现场 pip")
+        print("FAIL: 缺常驻库 rapidocr（新名 rapidocr / 旧名 rapidocr_onnxruntime 都试过）——一键补: python scripts/docwk.py setup（配方见 references/environment.md）")
         return 3
     if not os.path.exists(a.pdf):
         print("FAIL: 文件不存在: %s" % a.pdf)

@@ -16,7 +16,7 @@ python tools/make_fixtures.py --check       # 只验形态，不改文件
 任一项没过就退非零——**别把没自证过的样本交给名册**，也别为了让脚本过而删断言。
 
 - PDF 扩展库（pymupdf / pdf2docx / rapidocr）走环境变量 `DOC_WORK_LIBS`，或仓库自带的 `libs/`；
-  两处都探不到时脚本打印重装配方（见 `references/environment.md` 常驻库包节）并退 3，不猜固定路径。
+  两处都探不到时脚本打印一键补命令（`python scripts/docwk.py setup`；配方详见 `references/environment.md` 常驻库包节）并退 3，不猜固定路径。
 - 关键词只有一处真相：`tools/make_fixtures.py` 里的 `KEYWORD`，名册 `ocr-golden` 格的
   `file_contains` 必须与它一致——脚本会回扫名册对账，不一致直接 FAIL。
 - 样本总上限 1MB（当前约 286KB）；原件是 3MB 以上，替身只保留「会翻车的那个形态」，不追求篇幅。

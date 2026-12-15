@@ -3,6 +3,8 @@
 > A production-shaped **Agent Skill** for getting real work done with `.docx` / `.pptx` / `.xlsx` / `.pdf` — templates, formatting, bulk edits, and honest verification.
 > 面向 AI agent 的办公文档作业技能：套模板排版、批量改稿、格式核验、转换交付，附带一套「不许假绿」的自证脚本。
 
+> **平台与依赖面（装前必读）**：版式真值（页码、渲染）与 Excel 公式重算走本机 **Office COM——只有 Windows 且装了 Microsoft Office 的机器成立**。其它环境自动降级到 LibreOffice Kit / 系统通道，`render` 永远打印 `CHANNEL=` 告诉你走的哪条，但**降级通道的版式与页码不保证**（本机实测同一份稿两通道就差过一页）。只读内容、批量改文字、格式核验不依赖 Office。缺库先 `docwk.py doctor` 自查，再 `docwk.py setup` 一键补。
+
 它不是「怎么用 python-docx」的教程，而是**把文档作业做成可复核的流水线**：
 定标 → 备料 → 执行 → 收口，每段有对应的探测脚本与判据，产物必须能自证「我扫到了什么、我认不出什么、PASS 还是 FAIL」。
 

@@ -36,6 +36,10 @@ r"""docwk —— doc-work 的总入口（一个命令代替一串命令）。
 退出码：0 通过；1 断言失败；2 用法/输入错；3 渲染不出图；4 Word/COM 不可用（已尝试降级）；5 扫描件超范围（quick 判型）
 """
 import os, sys, json, subprocess, tempfile, shutil
+# 2026-12-15 外部验收问题3：顶层 import verify_format/docx_helpers 会在技能目录写 __pycache__——本进程起禁用字节码，
+# 并写进环境让 run_capture 派生的子脚本进程（xlsx_check 等）一并继承，否则只挡住入口、子进程照污染。
+sys.dont_write_bytecode = True
+os.environ['PYTHONDONTWRITEBYTECODE'] = '1'
 import verify_format  # 顶层导入：它会在 import 时配置 stdout，别放在被重定向的作用域里
 for _s in (sys.stdout, sys.stderr):
     try:
@@ -991,6 +995,8 @@ def cmd_regress(argv):
             c = st['cmd']
             if isinstance(c, str):
                 cmd2 = [PY, os.path.join(HERE, 'docwk.py'), c]
+            elif c[0] == 'pyliteral':   # 绕过启动器直跑某脚本（字节码卫生格：验 docwk.py 自身的禁用位）
+                cmd2 = [PY, os.path.join(HERE, c[1])] + expand(list(c[2:]))
             elif c[0] == 'pwsh':
                 cmd2 = [PS_SHELL, '-NoProfile', '-File', os.path.join(HERE, c[1] + '.ps1')] + expand(list(c[2:]))
             else:
@@ -1018,6 +1024,17 @@ def cmd_regress(argv):
                         ok = False
                         why = '步骤%d 命中禁止串「%s」' % (n + 1, s)
                         break
+            if ok and st.get('no_pycache'):   # 步后断言：技能树内零 __pycache__/.pyc（12-15 外部验收问题3 防回潮）
+                hits = []
+                for root in (SKILL_DIR, HERE):
+                    for dp, dn, fns in os.walk(root):
+                        found = '__pycache__' in dn or any(x.endswith('.pyc') for x in fns)
+                        dn[:] = [d for d in dn if d not in ('_tmp', '.git', 'fixtures', 'tools', '.github', '__pycache__')]
+                        if found:
+                            hits.append(os.path.relpath(dp, SKILL_DIR))
+                if hits:
+                    ok = False
+                    why = '步骤%d 跑完技能树长出字节码: %s' % (n + 1, '; '.join(sorted(set(hits))[:4]))
             if ok and st.get('file_contains'):
                 p, needle = st['file_contains'].split('::', 1)
                 p = expand(p)

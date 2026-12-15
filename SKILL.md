@@ -136,4 +136,4 @@ description: 任务涉及 Word/PPT/Excel/PDF 文件（.docx/.pptx/.xlsx/.pdf 等
 | xlsx_check.py | Excel 断言：错误值/公式缓存/缓存过期/列宽截断/打印超宽 | FAIL ≠ 0 |
 | xlsx_recalc.ps1 | Excel COM 重算整本并存副本（判缓存是否旧值的唯一真值来源；相对输出自动归一绝对路径，诊断走 stderr；仅 Windows＋Excel） | 退出 4＝COM 不可用或落点缺失 |
 | 可选外部工具：pptx-automizer | 克隆模板样页并替换文本/表/图/图表（Node 库，需自备 Node 并自行安装，见 README 依赖矩阵；不用它也能靠 python-pptx ＋ COM 完成） | AUTOMIZER_FAIL |
-| skill_lint.py | 本技能自身守门：交叉引用、个案数值、探针字段、脚本自证 | 违规 ≠ 0 |
+| skill_lint.py | 本技能自身守门：交叉引用、个案数值、探针字段、脚本自证、字节码卫生 | 违规 ≠ 0 |

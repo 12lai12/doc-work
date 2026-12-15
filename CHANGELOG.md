@@ -4,6 +4,16 @@
 
 ## 未发布
 
+## v0.1.5 - 2026-12-15
+
+按第三份外部评测报告（实机全流程＋A/B 对照，综合 4/5 推荐安装）修包装层三条。本轮**不动任何判据本体**：报告 5 项里问题 2（未上架）属目录侧年龄门，问题 5（依赖面标注）属文案，均不涉及代码行为。
+
+### 修复
+
+- **技能树不再长字节码（报告问题 3，根因比报告更深一层）**：报告观察到「任何脚本 import 即在技能 scripts 目录生成 .pyc，测后仍在」。修的时候查出**主犯是本技能自己的守门**——`skill_lint.py` 判据 3c 用 `py_compile.compile()` 逐个语法自检，该 API 无视 `PYTHONDONTWRITEBYTECODE` 与 `sys.dont_write_bytecode`，跑一次 lint 就在 `scripts/__pycache__` 落一整套 .pyc（本机实测 22 个）。现：3c 改 `compile(src, f, 'exec')` 内存编译（同样抓得住半截文件，自证行加 `内存编译=N` 计数）；`docwk.ps1` 置 `$env:PYTHONDONTWRITEBYTECODE`、`docwk.py` 同置 `sys.dont_write_bytecode` 与 `os.environ[...]`（后者为让 `run_capture` 派生的子脚本进程一并继承，只挡入口则子进程照污染）。
+- **退三与降级文案改指一条命令（报告问题 4）**：`ocr_doc.py` 两处缺库文案、`fixtures/README.md` 的装配方指引原先都指向 `references/environment.md` 让人自己找配方，现直接给 `python scripts/docwk.py setup`（配方文档降为括号内的第二落点）。`doctor` 的 `PDFLIBS=none` 行 v0.1.4 已给一键命令，本轮补齐其余落点。
+- **新增守门两处（把上面两条变成防回潮断言）**：`skill_lint.py` 判据 10「字节码卫生」（技能树内不许残留 `__pycache__`/`.pyc`，`--private` 照查；扫描排除不随包的 `tools/` 与样本/中间产物目录）；名册新格 `pycache-hygiene`（`tier=quick`，走执行器新增的 `pyliteral` 步型绕过启动器直跑 `docwk.py selftest`，步后由新增的 `no_pycache` 断言扫树）。**咬合测试已做**：临时把 `sys.dont_write_bytecode` 改 False，该格即报 `RED … 步骤1 跑完技能树长出字节码: scripts` 退 1，还原后回绿。
+
 ## v0.1.4 - 2026-12-15
 
 按第二份外部验收日志（18 命令台账＋7 项问题清单）落实。收下两个 P1 静默假绿、依赖分档错位与打包卫生；「装完插件还要自己找东西装」的观感从机制上解决。
