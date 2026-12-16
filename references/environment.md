@@ -164,4 +164,4 @@
 - **docx 不能新建图表**：`Document.add_chart` 不存在；xlsx 侧 `openpyxl.chart.BarChart`、pptx 侧 `add_chart` 可用。Word 里要图表只能贴图片。
 - **修订痕迹（`w:ins`/`w:del`）库无 API**：只能读原始 XML；写入要手写标记，Word 打开有风险，默认不做。
 - **加密 Office 文件**：python-docx / openpyxl / python-pptx 都不收密码；要开只能走 Word/Excel COM 的 `Open(PasswordDocument:=…)`（**未验证过的机器别写成已验证**，先拿一个自加密样本试）。
-- 本机实测与本文冲突时，以**你自己跑出来的探针输出**为准，并把差异记进任务档案。
+- 实测与本文冲突时，以**你自己跑出来的探针输出**为准，并把差异记进任务档案。

@@ -206,7 +206,7 @@ def mode(vals):
 
 def iter_paras(d):
     """正文 + 表格单元格里的段落。d.paragraphs 静默丢弃表格，封面/报表字段常藏在表格里，
-    只看 d.paragraphs 会把"有"读成"没有"（本机实测：参考件封面的六行字段全在两张表里）。"""
+    只看 d.paragraphs 会把"有"读成"没有"（实测：参考件封面的六行字段全在两张表里）。"""
     from docx.text.paragraph import Paragraph
 
     def walk(el):

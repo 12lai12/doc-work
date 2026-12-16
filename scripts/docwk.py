@@ -296,7 +296,7 @@ def _has_word_com():
     ok = False
     if os.name == 'nt':
         try:
-            # 起进程前先收拾无主窗口的 Word 僵尸（本机实测积到 6 个时，新起的 COM 实例会挂到超时——
+            # 起进程前先收拾无主窗口的 Word 僵尸（实测积到 6 个时，新起的 COM 实例会挂到超时——
             # 名册因此偶发「缺能力 word」假 SKIP）。有窗口的一个不碰。
             rc, out, err = run_capture(PS_HEAD + ['-Command',
                                         '@(Get-Process WINWORD -EA SilentlyContinue | Where-Object { [string]::IsNullOrWhiteSpace($_.MainWindowTitle) -or ($_.MainWindowTitle -match "^(?i)(Microsoft )?(Word|Excel|PowerPoint)$") }) | Stop-Process -Force; Start-Sleep -Milliseconds 400;'
@@ -377,7 +377,7 @@ def _cap_retry(name):
     r"""能力探测跑一次不算（外部评测 P2-3：名册首跑报「缺能力 pdf2docx / rapidocr」，
     同一解释器稍后实测两者都在，第三跑全绿）。库类失败先重导再判；
     COM 类多给两次机会与更长间隔——刚被收尾杀过 Office 进程的机器上
-    New-Object 常连抛 80080005（本机实测：doctor 的 WINWORD 清理后紧跟的 thesis-e2e 被误判缺能力）。"""
+    New-Object 常连抛 80080005（实测：doctor 的 WINWORD 清理后紧跟的 thesis-e2e 被误判缺能力）。"""
     import time as _t
     parts = [x for x in name.split('|') if x]
     tries, gap = (3, 6.0) if any(p in COM_CAPS for p in parts) else (2, 1.5)
