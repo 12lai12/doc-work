@@ -32,7 +32,7 @@ if (-not (Test-Path -LiteralPath $Path)) { Write-Output '{"error":"not found"}';
 $Target = Resolve-OfficeTarget -Role excel -App $App
 if (-not $Target) { Write-Output '{"error":"no_excel_com：Excel.Application 与 KET.Application 都没注册（本机既没微软 Excel 也没 WPS 表格）"}'; exit 4 }
 [Console]::Error.WriteLine('SUITE=' + $Target.Family + ' PROGID=' + $Target.ProgId)
-Stop-OfficeGhost -Target $Target
+Stop-OfficeGhost -Target $Target -Quiet   # 起前预清理不出声（外部评测 P3）
 Start-Sleep -Milliseconds 250
 $office=$null; $wb=$null
 try {

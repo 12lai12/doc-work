@@ -145,8 +145,10 @@ function Register-OfficePid {
 
 function Stop-OfficeGhost {
   <# 收尾。微软族沿用老判据（空标题、或标题只是应用壳＝没开任何文档 → 收拾）；
-     WPS 族只收拾回执里本次新增且无主窗口的 PID；没有回执就一条都不杀，只报数。 #>
-  param($Target, [string]$PidFile = '')
+     WPS 族只收拾回执里本次新增且无主窗口的 PID；没有回执就一条都不杀，只报数。
+     -Quiet：起进程前的预清理调用用（外部评测 P3：同一轮 GHOST_HOLD 打两次会让人以为起了两轮 Word）；
+     行为不变，只是不打印。收工那次必须照打。 #>
+  param($Target, [string]$PidFile = '', [switch]$Quiet)
   if (-not $Target) { return }
   if ($Target.Family -eq 'wps') {
     $ids = @()
@@ -156,14 +158,14 @@ function Stop-OfficeGhost {
     }
     if ($ids.Count -eq 0) {
       $n = @(Get-Process -Name $Target.Proc -ErrorAction SilentlyContinue).Count
-      if ($n -gt 0) { [Console]::Error.WriteLine('GHOST_HOLD=' + $Target.Proc + ' x' + $n + '（WPS 无 PID 回执，绝不按名收拾）') }
+      if ($n -gt 0 -and -not $Quiet) { [Console]::Error.WriteLine('GHOST_HOLD=' + $Target.Proc + ' x' + $n + '（WPS 无 PID 回执，绝不按名收拾）') }
       return
     }
     # 判僵尸看 MainWindowHandle 而不是标题正则：窗口标题带中文、带文件名，正则脆；
     # 句柄为零＝这个进程当前没有主窗口，才是「自动化实例没退干净」的硬特征（dsh-office 同判据）。
     # 有句柄的（哪怕标题像壳）一律不碰——那可能是用户真开着的文档。
     $g = @(Get-Process -Id $ids -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -eq 0 })
-    if ($g.Count -gt 0) { [Console]::Error.WriteLine('GHOST_CLEAN=' + $Target.Proc + ' x' + $g.Count); $g | Stop-Process -Force -ErrorAction SilentlyContinue }
+    if ($g.Count -gt 0) { if (-not $Quiet) { [Console]::Error.WriteLine('GHOST_CLEAN=' + $Target.Proc + ' x' + $g.Count) }; $g | Stop-Process -Force -ErrorAction SilentlyContinue }
     return
   }
   $g = @(Get-Process -Name $Target.Proc -ErrorAction SilentlyContinue | Where-Object {

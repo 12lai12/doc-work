@@ -408,7 +408,9 @@ def spec_of(path, strict=False):
     used |= set([r["i"] for r in code])
     z = zipfile.ZipFile(path)
     pf = []
-    FIELD = re.compile("<w:instrText[^>]*>[^<]*\\bPAGE\\b")
+    # 外部评测 P3「页脚 PAGE 域检测不到」：扫描面本就覆盖 word/ 全部 xml 部件（含 header/footer），
+    # 真正漏的是形态——旧正则只认 <w:instrText> 域代码，简写域 <w:fldSimple w:instr="PAGE …"> 整个不认。
+    FIELD = re.compile("<w:instrText[^>]*>[^<]*\\bPAGE\\b|<w:fldSimple[^>]*\\bPAGE\\b")
     for nm in z.namelist():
         if nm.startswith("word/") and nm.endswith(".xml"):
             if FIELD.search(z.read(nm).decode("utf-8", "ignore")):

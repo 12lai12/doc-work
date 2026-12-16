@@ -19,7 +19,7 @@ python tools/make_fixtures.py --check       # 只验形态，不改文件
   两处都探不到时脚本打印一键补命令（`python scripts/docwk.py setup`；配方详见 `references/environment.md` 常驻库包节）并退 3，不猜固定路径。
 - 关键词只有一处真相：`tools/make_fixtures.py` 里的 `KEYWORD`，名册 `ocr-golden` 格的
   `file_contains` 必须与它一致——脚本会回扫名册对账，不一致直接 FAIL。
-- 样本总上限 1MB（当前约 430KB / 10 份）；原件是 3MB 以上，替身只保留「会翻车的那个形态」，不追求篇幅。
+- 样本总上限 1MB（当前约 469KB / 13 份）；原件是 3MB 以上，替身只保留「会翻车的那个形态」，不追求篇幅。
 
 ## 每份样本守的边界
 
@@ -37,6 +37,8 @@ python tools/make_fixtures.py --check       # 只验形态，不改文件
 | `sample-report.docx` | thesis-e2e | 整册四连：目录别名瞎猜、混合宽表崩、按页渲图谎报成功、
   越页不诚实退 3 | 封面真下划线（`w:u`）+ TOC 域目录 + 一级标题 5 带 outlineLvl + 表注与表格 +
   页脚 PAGE 域恰在 1 个部件；Word 类 COM 实测跨多页，越页渲图退 3 |
+| `bookmarked.pdf` | toc-from-pdf-both | 书签链两条路的成功侧：`toc-from-pdf` 长期没被名册喂过（第七份外部评测 P1-1，死代码发了版）；且它的 dest 是 `/A(GoTo)` 形态——只认 `/Dest` 的解析器「读出 4 条书签」页码仍全空 | 2 页、三级书签 4 条（第 1 章/1.1/1.1.1/第 2 章），`toc-from-pdf` 实测退 0 且「页码全映射」 |
+| `fill-badshape.json` | fill-bad-shape | `--packs` 喂进缺 `para` 键的变更包：`int(pk["para"])` 裸 KeyError（第七份外部评测 P2-2） | 43B 一条 `[{find,replace}]`；正确行为是 report 记「缺 para 键」并退 1，不 OK 不崩 |
 | `heading-style.docx` | heading-style | 标题只带内置 Heading 样式、body 不写 `w:outlineLvl`：`l1` 计数落空而「标题缺 outlineLvl」也是 0，标题规格整段落空却全绿（外部评测 P1-1 的掩护效应） | 样式段 3（Heading 1×2 + Heading 2×1）、body 无 outlineLvl、无章式文本（免得和另一条判据混在一起）；`heading.style_only=3`，正确行为是 WARN + FAIL 合计 0 |
 | `chapter-outline.docx` | chapter-outline | 章式标题（第一章 / 第二章 / **第十章**）没带大纲级别，而 `is_heading` 的「第N章」一支曾因正则多拼右方括号永不匹配、字符集缺「十」，安全网恒 PASS | 3 个章式段全进 `outline_missing`（=3）、`style_only=0`；正确行为是判红退 1 |
 | `order-violation.docx` | normalize-fix | `pPr` 里 `jc` 排在 `spacing` 之前；总入口以前既修不了（`--fix` 不认）也不肯修（缺省被强制成 `--check`） | 2 段乱序 + 1 段正常（防「见段就报」）；`ppr_order_bad=2` |

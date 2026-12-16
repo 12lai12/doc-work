@@ -84,7 +84,7 @@ $Target = Resolve-OfficeTarget -Role word -App $App
 if (-not $Target) { Write-Output "NO_WORD_COM: Word.Application 与 KWPS.Application 都没注册（本机既没微软 Word 也没 WPS 文字）"; exit 4 }
 [Console]::Error.WriteLine("SUITE=" + $Target.Family + " PROGID=" + $Target.ProgId)
 # 残留实例会锁文件、也会让 Open 卡住；WPS 族这一步只报数不杀（理由见适配层）
-Stop-OfficeGhost -Target $Target
+Stop-OfficeGhost -Target $Target -Quiet   # 起前预清理不出声（外部评测 P3）
 Start-Sleep -Milliseconds 300
 
 $pdf = Join-Path ([System.IO.Path]::GetTempPath()) ("wp_" + [guid]::NewGuid().ToString("N") + ".pdf")

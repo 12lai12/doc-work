@@ -2,6 +2,67 @@
 
 遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与语义化版本。
 
+## v0.1.13 - 2026-12-16
+
+第八份外部实测报告（0.1.13 包 / 本报告时点）修复版：三条 P1、三条 P2、七条 P3 全落行为层；
+名册 26→30 格，把报告点名的两条盲区（toc 链零覆盖、Kit 腿从未被断言）钉成回归资产。
+
+### 修复
+
+- **`toc-from-pdf` 两条路全修**（P1-1）：`toc_from_pdf.py` 缺 `import os`——写文件前一行 `os.path.dirname`
+  让成功路径必抛 NameError；无书签 PDF 对空候选列表 `max()` 抛 ValueError。另经本机复算抓出报告
+  没走到的第三处：书签 dest 旧码只认 `/Dest`，而 Word/pymupdf 实际写 `/A(GoTo)`——即便前两条修完，
+  页码也是整表 null 的「换姿势假绿」。现认四种 dest 形态；无书签退 3 打 `NO_OUTLINE`、页树读不出退 3
+  打 `PDF_NO_PAGETREE`、页码全空退 3，全不产空表。文件头 docstring 的旧名 toc_parse.py 随改。
+- **Kit 降级渲图链复活**（P1-2）：`render`/`pptx-render` 曾先 `makedirs(out)` 再把已存在目录交给
+  kit `render --output-dir`，kit 自 mkdir 报 EEXIST、rc≠0，而入口只转写 stdout——用户见到的是
+  「CHANNEL=kit + 空目录 + 退 3 + 零诊断」，且这正发生在无 Office 的机器上（降级链服务的对象）。
+  改为渲进 `out/_kit` 一次性子目录、成功搬回再删；stderr 一律透出；CHANNEL 只在成功时打；
+  降级通道同样按「图数=页数」收口（PNG=n/n 行）。SKILL §5 的手调规则随改为「仅直调 kit 时需要守」。
+- **`wps-convert` 分列口径不再串标**（P1-3）：命中微软一侧时先 `WPS_CONVERT_WARN` 再照打
+  `CHANNEL=wps-com`，自相矛盾；该行最易被抄进交付说明，Word 口径的版式真值会挂到 WPS 名下。
+  现按 fam 打 `ms-com`／`wps-com`。
+- **`wps-convert --to wps|et|dps` 经入口可达**（P2-1）：金山原生目标纳入 COM 另存映射
+  （格式码 -1 按扩展名推断，名册 wps-native-roundtrip 的实测形态）；仅 WPS 侧 COM 认账，命中
+  微软侧时如实报做不了。旧文案的「本机既没有 kwpsconvert」在 CLI 在场时是误导，改为报真实缺口
+  与可选目标清单。
+- **`fill` 形态错不再假绿/裸栈**（P2-2）：`--packs` 喂 token 映射表曾经 `data.get("packs", [])` 空转成
+  「APPLY 改动 0 处 + OK」；现形态不符退 2 报「PACKS 形态不符」，packs 空表 WARN 出声，
+  缺 `para` 键条目记 report「缺 para 键」并入 FAIL 判定退 1（此前在 `int(pk["para"])` 抛裸 KeyError）。
+- **入口新增 `word-measure` / `pptx-measure` 别名**（P2-3）：转调同名 .ps1、自带 `-ExecutionPolicy Bypass`、
+  `--app/--keys` 友好参数；此前用户照路由表手敲只能直调 ps1（Restricted 机器还会被策略拦）。
+- **PAGE 域简写形态**（P3 中的判据项）：扫描面本就覆盖 word/ 全部部件，真正漏的是形态——旧正则只认
+  `<w:instrText>`，`<w:fldSimple w:instr="PAGE">` 简写域整个不认（报告根因「没扫页眉页脚」经复算修正）。
+  正则补 fldSimple 分支，NOTE 行注明扫描面与两种形态。
+- **fitz FutureWarning 静音**（P3）：`import fitz` 旧别名的警告混进 stdout 会干扰按行取契约字段；
+  入口侧本进程与全部子进程统一静音该条（只点名 fitz，不误伤别的警告）。
+- **`doctor` 的 PDFLIBS 行点名缺库与连带后果**（P3）：对齐 requirements-pdf.txt 七件套，逐库给「缺了断哪条」。
+- **`setup --help` 等子命令帮助回显自身用法行**（P3）：此前一律回全局帮助，看不出 setup 有 --core/--pdf。
+- **`GHOST_HOLD` 一轮只打一次**（P3）：适配层 `Stop-OfficeGhost` 加 `-Quiet`，起进程前的预清理不出声。
+- 封装仓侧两条（index.js 首启自检注释债、payload 口径双数）不在上游树，记封装仓 v0.1.14 节。
+
+### 新增（名册与样本）
+
+- 名册 26→**30 格**：`toc-from-pdf-both`（两条路契约行）、`render-kit-forced`（DOCWK_FORCE_KIT 真出图，
+  caps 硬写 kit——旧格 `kit|pymupdf` 或条件让降级腿在任何装了 Office 的机器上都没被走到，这是两条 P1
+  带病发布的机制根因）、`wps-channel-label`（两侧都钉一遍，串标即红）、`fill-bad-shape`（两种形态错，
+  usage-contract 没管到的另一半）。
+- `wps-cli-convert` 格补 `requires.caps=["wpscli"]`（0.1.13 加格时漏标，make_fixtures --check 本轮暴露）。
+- 样本 +2：`bookmarked.pdf`（三级书签、/A(GoTo) dest 形态）、`fill-badshape.json`；make_fixtures 断言 35→39，
+  并把样本真喂到被测脚本做行为级回扫；能力表同步 docwk._cap 的全名单（WPS 六名此前缺登记）。
+- SKILL.md：退码读法附注（外层 `pwsh -Command` 末端接 `Out-String` 会把进程退码抹平，验令读 `$LASTEXITCODE`）；
+  路由表目录回填行改指 `docwk.py word-measure`；docwk 子命令清单与 toc 链契约行随实现更新。
+
+### 门数据（2026-12-16，本机＝同时装 Office 16 与 WPS 12）
+
+- 改前基线：`regress --full --strict` 26 格（旧名册）绿 26 / 红 0 / 跳过 0，留档 `regress-before.log`。
+- 改后：`make_fixtures --check` 39 项 FAIL 0；`skill_lint` FAIL 0 / WARN 0（含 SKILL 行数回压到预算内）；
+  `selftest` FAIL 0；`regress --full --strict` **30 格绿 29 / 红 1 / 跳过 0**——那格 `entry-interpreter` 的红
+  经复跑证实是**跑名册时外层多设了 `DOC_WORK_LIBS`**（裸 venv 因此跳过解释器重解），按基线同口径
+  （只设 `DOC_WORK_TMP`、不设 `DOC_WORK_LIBS`）单格复跑 1/1 绿 312s，记为**测试方环境假红**，不改代码。
+  即环境正确时 30/30 绿、0 跳过。新增四格（toc-from-pdf-both / render-kit-forced / wps-channel-label /
+  fill-bad-shape）首跑全绿。两条 P1（toc 链、kit 渲图）此前正是「名册零覆盖」漏发，本轮补格后不回潮。
+
 ## v0.1.12 - 2026-12-16
 
 WPS 适配版：WPS 从「判为不可用」升为正式通道；同时修掉两处会让发布物出假红/假绿的既有缺陷。

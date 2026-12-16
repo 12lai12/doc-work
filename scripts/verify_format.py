@@ -52,7 +52,7 @@ def main():
     elif len(pfp) > 1:
         print('NOTE PAGE 域在多个页脚部件（有首页不同/奇偶页不同，属正常）', '|', pfp)
     elif len(pfp) == 0:
-        print('NOTE 全文档没有 PAGE 域（无页码；要页码就补页脚域）')
+        print('NOTE 全文档没有 PAGE 域（无页码；要页码就补页脚域；扫描面=word/ 全部部件，instrText 与 fldSimple 都认）')
     else:
         print('PASS PAGE 域只在一个部件', '| 实得', pfp)
     conflicts = dig(spec, 'layout.ind_conflict') or []

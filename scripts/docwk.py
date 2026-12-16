@@ -26,9 +26,12 @@ r"""docwk —— doc-work 的总入口（一个命令代替一串命令）。
   xlsx-spec IN.xlsx [-o spec.json]               盘表：工作表/公式/错误值/图表/列宽/合并
   xlsx-check IN.xlsx [--no-com]                  Excel 断言：错误值/公式缓存/缓存过期/列宽截断（默认不渲图）
   xlsx-recalc IN.xlsx OUT.xlsx                   用 Excel COM 重算并另存（修"公式无缓存/缓存过期"）
-   wps-convert IN [--to pdf|docx|xlsx|pptx|photo] [-o OUT] [--range 1-3]
+   wps-convert IN [--to pdf|docx|xlsx|pptx|photo|wps|et|dps] [-o OUT] [--range 1-3]
                                                   WPS 自有格式与免 COM 的转换通道（2026-12-16 新增）
 
+  word-measure IN.docx [--app PROGID] [--keys "一、,二、"]
+                                                 Word/KWPS 实测页数与指定标题页码（转调 word_measure.ps1，自带 Bypass）
+  pptx-measure IN.pptx [--app PROGID]            PowerPoint/KWPP 实测溢出/越界（转调 pptx_measure.ps1；单行 JSON）
   images REF.docx -o 目录 [--min-px N]           抽图 + 图注对照
   selftest                                       用生成样本验证断言真的会咬人
   lint [--skill 目录] [--scripts 目录] [--private]  技能自身守门（= skill_lint.py；参数原样透传）
@@ -43,6 +46,11 @@ import os, sys, json, subprocess, tempfile, shutil
 # 并写进环境让 run_capture 派生的子脚本进程（xlsx_check 等）一并继承，否则只挡住入口、子进程照污染。
 sys.dont_write_bytecode = True
 os.environ['PYTHONDONTWRITEBYTECODE'] = '1'
+# 外部评测 P3：fitz 旧别名 shim 一 import 就吐 FutureWarning，混进 stdout 中部会干扰
+# 「按行取契约字段」的下游解析——本进程静音该条，并让所有继承环境的子脚本一起静音（只点名 fitz，不误伤别的警告）。
+import warnings
+warnings.filterwarnings('ignore', message=r'The `fitz` API is deprecated.*', category=FutureWarning)
+os.environ.setdefault('PYTHONWARNINGS', 'ignore:The `fitz` API is deprecated:FutureWarning:fitz')
 import verify_format  # 顶层导入：它会在 import 时配置 stdout，别放在被重定向的作用域里
 for _s in (sys.stdout, sys.stderr):
     try:
@@ -680,7 +688,7 @@ def _invariants(spec, strict=False):
     elif len(pfp) > 1:
         rows.append(('NOTE', 'PAGE 域在多个页脚部件', '首页不同/奇偶页不同，属正常'))
     elif len(pfp) == 0:
-        rows.append(('NOTE', '没有 PAGE 域', '无页码；需要页码就补页脚域'))
+        rows.append(('NOTE', '没有 PAGE 域', '无页码；需要页码就补页脚域（扫描面=word/ 全部 xml 部件含页眉页脚；instrText 与 fldSimple 两种形态都认）'))
     else:
         rows.append(('PASS', 'PAGE 域只在一个部件', '实得 %s' % (pfp,)))
     cov = vf.dig(spec, 'cover') or {}
@@ -882,6 +890,32 @@ def _reap_word_pids(pidfile):
 
 
 
+def _kit_render_to(out, node, kit, pdf, pages, label):
+    r"""Kit render 落盘统一步法（外部评测 P1-2）：kit 自己 mkdir --output-dir，
+    把已存在的目录交给它只会 EEXIST——渲进 out/_kit（先确保不存在），
+    图搬回 out 再删临时层；e2 一律透出，退 0 但零图也算失败（图数=页数）。
+    返回 (退码, 打印行尾注)；调用方负责打 CHANNEL= 行。"""
+    kitout = os.path.join(out, '_kit')
+    shutil.rmtree(kitout, ignore_errors=True)
+    rc, o, e = run_capture([node, kit, 'render', '--input', pdf, '--output-dir', kitout,
+                            '--pages', pages], timeout=300)
+    sys.stdout.write(o)
+    if e:
+        sys.stderr.write(e + '\n')
+    want = len([x for x in str(pages).split(',') if x.strip()])
+    moved = 0
+    if rc == 0:
+        for fn in sorted(os.listdir(kitout)) if os.path.isdir(kitout) else []:
+            if fn.lower().endswith('.png'):
+                shutil.move(os.path.join(kitout, fn), os.path.join(out, fn))
+                moved += 1
+    shutil.rmtree(kitout, ignore_errors=True)
+    print('PNG=%d/%d（降级通道同样按「图数=页数」收口）' % (moved, want))
+    if rc != 0 or moved < want:
+        return 3
+    return 0
+
+
 def cmd_render(argv):
     src = _need(argv[0])
     out = argv[argv.index('--out') + 1] if '--out' in argv else None
@@ -948,10 +982,10 @@ def cmd_render(argv):
         if node and kit:
             rc1, o1, e1 = run_capture([node, kit, 'convert', '--input', src, '--output', pdf], timeout=300)
             if rc1 == 0 and os.path.exists(pdf):
-                rc2, o2, e2 = run_capture([node, kit, 'render', '--input', pdf, '--output-dir', out, '--pages', pages], timeout=300)
-                sys.stdout.write(o2)
-                print('CHANNEL=kit（Word/KWPS 不可用，已降级；线宽/灰线与 Word 可能有差，须写进交付说明）')
-                return 0 if rc2 == 0 else 3
+                rc2 = _kit_render_to(out, node, kit, pdf, pages, 'docx')
+                print('CHANNEL=kit（Word/KWPS 不可用，已降级；线宽/灰线与 Word 可能有差，须写进交付说明）' if rc2 == 0
+                      else 'CHANNEL=kit 未产出足额页图（退 3；原因见上面 render 错误行与 PNG=n/n，别按「降级成功」写交付说明）')
+                return rc2
             sys.stderr.write(o1 + e1 + '\n')
             print('KIT convert 失败，改试 LibreOffice')
         if not soff:
@@ -1139,7 +1173,10 @@ WPS_EXT_CLASS = {'.doc': 'word', '.docx': 'word', '.dot': 'word', '.rtf': 'word'
                  '.pdf': 'pdf', '.ofd': 'ofd', '.caj': 'caj'}
 # COM 另存的格式码（实测 KWPS SaveAs2(…,16) 出 docx、KET SaveAs(…,51) 出 xlsx、
 # KWPP SaveAs 不传码即按扩展名出 pptx）
-WPS_COM_SAVEAS = {'docx': 16, 'xlsx': 51, 'pptx': None}
+# 金山原生目标（wps/et/dps）格式码 -1：按扩展名推断（名册 wps-native-roundtrip 实测形态），
+# 且只有 WPS 侧 COM 认这套——命中微软侧时宁可报「做不到」，别拿 Word 存出个伪 .wps。
+WPS_COM_SAVEAS = {'docx': 16, 'xlsx': 51, 'pptx': None, 'wps': None, 'et': None, 'dps': None}
+WPS_NATIVE_TO = ('wps', 'et', 'dps')
 
 
 def cmd_wps_convert(argv):
@@ -1181,12 +1218,16 @@ def cmd_wps_convert(argv):
         if kind == 'pdf' or to in ('photo', 'ofd', 'txt', 'md'):
             return 4      # 这几条 COM 侧没有等价能力，别装成功
     if to not in WPS_COM_SAVEAS:
-        print('WPS_CONVERT_NONE（本机既没有 kwpsconvert，COM 侧也做不了 %s→%s；装/指到 DOC_WORK_WPSCLI 再试）' % (kind, to))
+        # 外部评测 P2-1：旧文案把「目标格式不支持」说成「kwpsconvert 没装」，而 CLI 可能上一条命令刚用过。
+        print('WPS_CONVERT_NONE（目标格式 %s 不在两条引擎的映射表里；可选：pdf|docx|xlsx|pptx|photo|wps|et|dps。kwpsconvert 本机在场=%s，与本次失败无关）' % (to, '是' if cli else '否'))
         return 4
-    role = {'docx': 'word', 'xlsx': 'excel', 'pptx': 'ppt'}[to]
+    role = {'docx': 'word', 'xlsx': 'excel', 'pptx': 'ppt', 'wps': 'word', 'et': 'excel', 'dps': 'ppt'}[to]
     progid, fam, ver = _com_target(role)
     if not progid:
         print('WPS_CONVERT_NONE（COM 也不可用：既没装办公软件，或沙箱禁跨进程 RPC）')
+        return 4
+    if to in WPS_NATIVE_TO and fam != 'wps':
+        print('WPS_CONVERT_NONE（金山原生格式 .%s 需在用的 WPS 侧（%s），本机命中的是微软一侧；DOC_WORK_SUITE=wps 或装 WPS 再试）' % (to, progid))
         return 4
     if fam != 'wps':
         print('WPS_CONVERT_WARN 本机命中的是微软一侧（%s），转换能做，但这不是 WPS 通道' % progid)
@@ -1197,7 +1238,9 @@ def cmd_wps_convert(argv):
     sys.stdout.write(o)
     sys.stderr.write(e or '')
     if rc == 0 and os.path.exists(out):
-        print('CHANNEL=wps-com  %s -> %s  out=%s size=%dKB' % (ext, to, out, os.path.getsize(out) // 1024))
+        # 外部评测 P1-3：命中微软一侧时行尾仍写死 wps-com——上面刚 WARN 过不是 WPS 通道，
+        # 这一行又最容易被抄进交付说明，串标会把 Word 口径的版式真值挂到 WPS 名下。
+        print('CHANNEL=%s  %s -> %s  out=%s size=%dKB' % ('wps-com' if fam == 'wps' else 'ms-com', ext, to, out, os.path.getsize(out) // 1024))
         return 0
     print('WPS_CONVERT_FAIL rc=%s（见上面 WPS_ERR 行）' % rc)
     return 4
@@ -1226,7 +1269,16 @@ def cmd_doctor(argv):
     res['word_com'] = ('ok %s %s' % (_f, _v)) if _p else 'blocked'
     res['word_detail'] = ('progid=' + _p) if _p else '两侧都不可用（未注册或激活失败；受限沙箱会禁跨进程 RPC）'
 
-    res['pdf_libs'] = [m for m in ('pymupdf', 'pdf2docx', 'pypdf', 'rapidocr') if _cap(m)]
+    # 外部评测 P3：PDFLIBS 行以前只列在场库——缺库不点名、不给连带后果，与 SKILL 的承诺不符。
+    # 名册与 requirements-pdf.txt 的口径对齐成七件，缺哪件说哪件的后果。
+    _pdf_roster = {'pymupdf': '缺＝render/quick 的 Kit 腿与 pdf/ocr/pdf2docx 全断',
+                   'pdf2docx': '缺＝quick 的 PDF→Word 不可用',
+                   'pypdf': '缺＝pdf 主引擎（核心档，setup --core 补）',
+                   'rapidocr': '缺＝ocr/quick 的扫描件线退 3',
+                   'pdfplumber': '缺＝深解析（表格/坐标）没有第二把尺',
+                   'reportlab': '缺＝程序化生成 PDF 的兜底没有',
+                   'docxtpl': '缺＝Jinja 模板 docx 的旁路没有（主路 fill_docx 不受影响）'}
+    res['pdf_libs'] = [m for m in _pdf_roster if _cap(m)]
     # PYLIBS 以前只报库目录、不验库在不在，裸解释器被静默放行到 selftest 才炸（外部评测 P1-4 附带）
     res['py_core'] = {m: bool(_cap(m)) for m in CORE_MODULES + ('pymupdf',)}
     kind, stamp_path = _identity()
@@ -1273,12 +1325,15 @@ def cmd_doctor(argv):
     if _lack:
         _cons = '（连带：pymupdf 缺＝Word 不可用时 render 出不了图、pdf/ocr 链退 3）' if 'pymupdf' in _lack else ''
         print('         本解释器缺 %s：跑 docwk.py setup --core 补齐（捆绑解释器初装也缺 pymupdf，补一次即齐）；'               '或走启动器 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/docwk.ps1 <子命令>'               '（捆绑解释器优先，补齐后核心库齐）%s' % (','.join(_lack), _cons))
-    print('PDFLIBS  = ' + (', '.join(res['pdf_libs']) or 'none（pymupdf 属核心档：render 出图、pdf/ocr/pdf2docx 都靠它——一键补: docwk.py setup）'))
+    _lack_pdf = [m for m in _pdf_roster if m not in res['pdf_libs']]
+    print('PDFLIBS  = ' + (', '.join(res['pdf_libs']) or 'none') + ' | 逐库后果: ' +
+          (', '.join('%s → %s' % (m, _pdf_roster[m]) for m in _lack_pdf) if _lack_pdf else '七件全在场') +
+          ('（一键补: docwk.py setup）' if _lack_pdf else ''))
     if suite['word'][0]:
         best = 'Word（版式/页码以它为准）' if suite['word'][1] == 'ms' else 'WPS 文字（版式按 WPS 口径；交付说明要写明与 Word 可能有分页差）'
     else:
         best = 'Kit' if (node and kit) else ('LibreOffice' if soff else 'none')
-    print('建议通道 = ' + best + ('' if best == 'none' else '（判版式用 render，页码用 toc-from-pdf）'))
+    print('建议通道 = ' + best + ('' if best == 'none' else '（判版式用 render；页码实测用 word-measure，只有带书签的 PDF 原件才用 toc-from-pdf）'))
     if best == 'none':
         print('提示：装 LibreOffice、Microsoft Office 或 WPS 任一个即可跑渲染类子命令；只读/改写内容不需要它们。')
     return 0
@@ -1481,10 +1536,10 @@ def cmd_pptx_render(argv):
             sys.stderr.write(o1 + e1 + '\n')
             print('CHANNEL=none（Kit convert 失败）')
             return 4
-        rc2, o2, e2 = run_capture([node, kit, 'render', '--input', pdf, '--output-dir', out, '--pages', pages], timeout=300)
-        sys.stdout.write(o2)
-        print('CHANNEL=kit-pptx-pdf（只渲了 %s 页；PPT 版式真值优先用 PowerPoint COM 导出比对）' % pages)
-        return 0 if rc2 == 0 else 3
+        rc2 = _kit_render_to(out, node, kit, pdf, pages, 'pptx')
+        print('CHANNEL=kit-pptx-pdf（只渲了 %s 页；PPT 版式真值优先用 PowerPoint COM 导出比对）' % pages if rc2 == 0
+              else 'CHANNEL=kit-pptx-pdf 未产出足额页图（退 3；原因见上面 render 错误行与 PNG=n/n）')
+        return rc2
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -1792,6 +1847,36 @@ def cmd_regress(argv):
         return 1 if strict else 0
     return 0
 
+def _measure_pass(script, argv, usage):
+    """word-measure / pptx-measure 入口别名（外部评测 P2-3）：名册有自己的 runner，
+    用户/模型照路由表手敲却只能直调 .ps1 还要自己记得 Bypass——入口统一转调并兜参数。"""
+    if not argv or argv[0].startswith('-'):
+        sys.stderr.write(usage + '\n')
+        return 2
+    args = ['-Path', _need(argv[0])]
+    i = 1
+    while i < len(argv):
+        a = argv[i]
+        if a in ('--app', '--keys', '--pidfile') and i + 1 < len(argv):
+            args += {'--app': '-App', '--keys': '-Keys', '--pidfile': '-PidFile'}[a] + [argv[i + 1]]
+            i += 2
+        else:
+            args.append(a)          # 其余原样透传（-Tol 之类 ps1 参数直接写）
+            i += 1
+    rc, o, e = run_capture(PS_HEAD + ['-File', os.path.join(HERE, script + '.ps1')] + args, timeout=300)
+    sys.stdout.write(o)
+    sys.stderr.write(e or '')
+    return rc
+
+
+def cmd_word_measure(argv):
+    return _measure_pass('word_measure', argv, '用法: docwk.py word-measure IN.docx [--app PROGID] [--keys "一、,二、"]')
+
+
+def cmd_pptx_measure(argv):
+    return _measure_pass('pptx_measure', argv, '用法: docwk.py pptx-measure IN.pptx [--app PROGID] [-Tol 2.0]')
+
+
 ROUTES = {
     'spec': cmd_spec, 'check': cmd_check, 'normalize': cmd_normalize, 'render': cmd_render, 'wps-convert': cmd_wps_convert,
     'toc-from-pdf': lambda a: _toc_from_pdf(a),
@@ -1808,6 +1893,8 @@ ROUTES = {
     'xlsx-spec': cmd_xlsx_spec,
     'xlsx-check': cmd_xlsx_check,
     'xlsx-recalc': cmd_xlsx_recalc,
+    'word-measure': cmd_word_measure,
+    'pptx-measure': cmd_pptx_measure,
     'doctor': cmd_doctor,
     'images': lambda a: cmd_pass('ref_images.py', a),
     'selftest': cmd_selftest, 'lint': cmd_lint, 'regress': cmd_regress, 'quick': cmd_quick, 'setup': cmd_setup,
@@ -1846,8 +1933,9 @@ def main(argv):
         sys.stderr.write('%s 缺参数。用法: %s\n完整说明: docwk.py --help\n' % (sub, _usage_of(sub)))
         return 2
     if args and args[0] in ('-h', '--help'):
-        print(__doc__)
-        print('用法: docwk.py %s <参数…>（完整说明见顶部）' % sub)
+        # 外部评测 P3：以前 setup --help 只回全局帮助，看不出它有自己的 --core/--pdf 开关
+        print('用法: ' + _usage_of(sub))
+        print('（全局说明: docwk.py --help）')
         return 0
     return ROUTES[sub](args)
 

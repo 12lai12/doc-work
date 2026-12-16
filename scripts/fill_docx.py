@@ -108,7 +108,15 @@ def fill_tokens(doc, mapping, report):
 def apply_packs(doc, packs, report):
     paras = list(doc.paragraphs)
     n = 0
-    for pk in sorted(packs, key=lambda x: -int(x.get("para", 0))):     # 降序：删段不会打乱前面索引
+    def _pk(p):
+        v = p.get("para") if isinstance(p, dict) else None
+        s = str(v) if v is not None else "0"
+        return -int(s) if s.lstrip("-").isdigit() else 0
+    for pk in sorted(packs, key=_pk):     # 降序：删段不会打乱前面索引
+        if not isinstance(pk, dict) or "para" not in pk:
+            # 外部评测 P2-2：[{find,replace}] 这类缺 para 键的条目以前在 int(pk["para"]) 上抛裸 KeyError
+            report.append(("pack", "缺 para 键", str(pk)[:40]))
+            continue
         i = int(pk["para"])
         if i >= len(paras):
             report.append(("pack", "越界", str(i)))
@@ -166,8 +174,23 @@ def main(argv):
     data = json.load(open(val, encoding="utf-8"))
     report = []
     if packs:
-        n = apply_packs(doc, data if isinstance(data, list) else data.get("packs", []), report)
+        # 外部评测 P2-2：把 token 映射表（最容易传错的形态）当 packs 传，以前经 data.get("packs", [])
+        # 静默变空表——「APPLY 改动 0 处 + OK」的假绿，正是本技能定义要根除的形态错。
+        if isinstance(data, list):
+            _pl = data
+        elif isinstance(data, dict) and isinstance(data.get("packs"), list):
+            _pl = data["packs"]
+        else:
+            sys.stderr.write("PACKS 形态不符：--packs 要的是 [{para,mode,old,new}, …] 数组或含 packs 数组的对象，"
+                             "实际是 %s。若这是 {{token}}:值 映射表，去掉 --packs 走 token 模式。" % type(data).__name__ + NL)
+            return 2
+        if not _pl:
+            print("WARN packs 为空：形态对但没有一条指令，本次 0 改动（若非预期，检查生成端）")
+        n = apply_packs(doc, _pl, report)
     else:
+        if not isinstance(data, dict):
+            sys.stderr.write("VALUES 形态不符：token 模式要的是 {占位符: 值} 对象，实际是 %s（变更包请加 --packs）" % type(data).__name__ + NL)
+            return 2
         n = fill_tokens(doc, data, report)
     _unk = [r for r in report if r[1] == '未识别占位形态']
     if _unk:
@@ -189,7 +212,12 @@ def main(argv):
         if left:
             bad.append("剩余 token: " + repr(left))
     else:
-        for pk in (data if isinstance(data, list) else data.get("packs", [])):
+        _n_pk = sum(1 for r in report if r[1] == "缺 para 键")
+        if _n_pk:
+            bad.append("packs 缺 para 键: %d 条（见 report 行，不算干净交付）" % _n_pk)
+        for pk in (data if isinstance(data, list) else (data.get("packs") or [])):
+            if not isinstance(pk, dict):
+                continue
             if pk.get("mode") == "delete":
                 continue
             probe = (pk.get("new") or "")[:24]

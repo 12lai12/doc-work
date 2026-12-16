@@ -21,14 +21,14 @@ description: 任务涉及 Word/PPT/Excel/PDF 文件（.docx/.pptx/.xlsx/.pdf 等
 
 表里给了脚本的，**只准调用，禁止现写等价脚本**。本表不记个案数值（某份稿子的页码/线宽/体积一律进任务档案）。
 
-**总入口（优先用它）**：`python scripts/docwk.py <子命令> …`。Windows 上若 `python` 不在 PATH，用启动器：有 `pwsh` 的机器 `pwsh -File scripts/docwk.ps1 <子命令> …`，只有 5.1 的机器 `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\docwk.ps1 <子命令> …`（客户端 5.1 默认 Restricted，直跑 `.ps1` 会被执行策略拦；v0.1.10 起 `docwk.py` 自起的 `.ps1` 子脚本一律自带 Bypass，壳按 pwsh→powershell→SystemRoot 固定路径兜底）——启动器按 `DOC_WORK_PYTHON` → 宿主捆绑解释器 → PATH 的顺序找；每个子命令都支持 `--help`。两条入口同一个解释器口径（v0.1.7 起）：直跑 `docwk.py` 时若本解释器缺核心库，它按同一候选序（`DOC_WORK_PYTHON` → 宿主捆绑 → PATH）找一个齐库的解释器**重跑一次**并打 `[PY]` 行；一台机器都没有齐库解释器时才原样跑、点名缺哪几库与补法。要固定解释器就设 `DOC_WORK_PYTHON`——它占候选序第一位，重解只会**走向它**（本解释器本来就齐库时不动）。注意：设了它不等于关掉重解，v0.1.8 起这句与实现对齐。 —— 顺序、参数、退出码、渲染通道降级都已固化：`doctor`（开局先测本会话能用哪条通道）/ `spec`（量规格）/ `check`（一条命令打完断言，可加 `--expect spec.json`）/ `render`（三级通道：Office COM（微软 Office 或 WPS，实际哪侧打印 `CHANNEL=word`／`CHANNEL=wps`）→ LibreOffice Kit → 系统 LibreOffice；降级会打印 `CHANNEL=`，**降级通道版式有差，必须写进交付说明**）/ `wps-convert`（WPS 自有格式与免 COM 的转换通道：CLI 优先、缺则退 COM 另存）/ `normalize` / `fill` / `pdf` / `pdf-render`（PDF 出整页图）/ `pdf2docx` / `toc-from-pdf` / `toc-patch` / `images` / `selftest` / `lint` / `regress`（名册回归，见 §4 末）/ `quick`（§0 轻档一键）/ `setup`（一键补依赖，--core 补核心档）。触发分层见 §4。下表各行=「该读什么＋该调什么」，具体脚本只是它的内部件。可选环境变量（脚本已实现）：`DOC_WORK_PYTHON`、`DOC_WORK_NODE`、`DOC_WORK_KIT_CLI`、`DOC_WORK_SOFFICE`、`DOC_WORK_LIBS`（PDF 扩展库目录）、`DOC_WORK_FIXTURES`、`DOC_WORK_TMP`（任务中间产物目录）、`DOC_WORK_SUITE`（`ms`/`wps` 整族切 Office 侧）、`DOC_WORK_OFFICE_APP`（钉到某个 ProgID）、`DOC_WORK_WPSCLI`（指到 kwpsconvert.exe）。
+**总入口（优先用它）**：`python scripts/docwk.py <子命令> …`。Windows 上若 `python` 不在 PATH，用启动器：有 `pwsh` 的机器 `pwsh -File scripts/docwk.ps1 <子命令> …`，只有 5.1 的机器 `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\docwk.ps1 <子命令> …`（客户端 5.1 默认 Restricted，直跑 `.ps1` 会被执行策略拦；v0.1.10 起 `docwk.py` 自起的 `.ps1` 子脚本一律自带 Bypass，壳按 pwsh→powershell→SystemRoot 固定路径兜底）——启动器按 `DOC_WORK_PYTHON` → 宿主捆绑解释器 → PATH 的顺序找；每个子命令都支持 `--help`。两条入口同一个解释器口径（v0.1.7 起）：直跑 `docwk.py` 时若本解释器缺核心库，它按同一候选序（`DOC_WORK_PYTHON` → 宿主捆绑 → PATH）找一个齐库的解释器**重跑一次**并打 `[PY]` 行；一台机器都没有齐库解释器时才原样跑、点名缺哪几库与补法。要固定解释器就设 `DOC_WORK_PYTHON`——它占候选序第一位，重解只会**走向它**（本解释器本来就齐库时不动）。注意：设了它不等于关掉重解，v0.1.8 起这句与实现对齐。 —— 顺序、参数、退出码、渲染通道降级都已固化：`doctor`（开局先测本会话能用哪条通道）/ `spec`（量规格）/ `check`（一条命令打完断言，可加 `--expect spec.json`）/ `render`（三级通道：Office COM（微软 Office 或 WPS，实际哪侧打印 `CHANNEL=word`／`CHANNEL=wps`）→ LibreOffice Kit → 系统 LibreOffice；降级会打印 `CHANNEL=`，**降级通道版式有差，必须写进交付说明**）/ `wps-convert`（WPS 自有格式与免 COM 的转换通道：CLI 优先、缺则退 COM 另存）/ `normalize` / `fill` / `pdf` / `pdf-render`（PDF 出整页图）/ `pdf2docx` / `toc-from-pdf` / `toc-patch` / `word-measure` / `pptx-measure`（2026-12-16 补：量测 ps1 的入口别名，自带 Bypass）/ `images` / `selftest` / `lint` / `regress`（名册回归，见 §4 末）/ `quick`（§0 轻档一键）/ `setup`（一键补依赖，--core 补核心档）。触发分层见 §4。下表各行=「该读什么＋该调什么」，具体脚本只是它的内部件。可选环境变量（脚本已实现）：`DOC_WORK_PYTHON`、`DOC_WORK_NODE`、`DOC_WORK_KIT_CLI`、`DOC_WORK_SOFFICE`、`DOC_WORK_LIBS`（PDF 扩展库目录）、`DOC_WORK_FIXTURES`、`DOC_WORK_TMP`（任务中间产物目录）、`DOC_WORK_SUITE`（`ms`/`wps` 整族切 Office 侧）、`DOC_WORK_OFFICE_APP`（钉到某个 ProgID）、`DOC_WORK_WPSCLI`（指到 kwpsconvert.exe）。读退码的坑（真机实测，第八份外部评测附注）：外层 `pwsh -Command` 的管道末端接 `Out-String` 时，**进程退码不再等于脚本 exit 码**（normalize 的 1、pptx-check 溢出的 1、toc-patch 形态错的 2 都被抹平成 0）——自己包壳验命令一律读 `$LASTEXITCODE`；入口/启动器/名册执行器都不经这条管道，无需操心。
 
 | 我要做的事 | 必须先读 | 必须调用 |
 |---|---|---|
 | 量模板/目标文件的规格（含版心宽度、表宽溢出、缩进异常、未识别形态） | references/spec-sheet.md | `docwk.py spec IN.docx -o spec.json` |
 | 填模板 / 逐段改文字 | references/cheatsheet.md 对应节 | `scripts/fill_docx.py IN.docx PACKS.json OUT.docx --packs --dry-run`（顺序固定，`--packs` 在末尾） |
 | 判版式（封面、表格、分页） | references/formats/word.md | `docwk.py render IN.docx --out <任务目录> --pages 1` → `layout_probe.py`；走的是哪侧打印 `CHANNEL=word`／`CHANNEL=wps`（两侧都是真值通道、口径不同），两侧 Office COM 都不可用时才降级并打印 `CHANNEL=kit` 或 `CHANNEL=lo`（线宽/版式有差，须写进交付说明） |
-| 目录页码回填 | references/formats/word.md「目录两遍法」 | `word_measure.ps1` 取实测页 → `docwk.py toc-patch 草稿.docx pages.json 成品.docx` |
+| 目录页码回填 | references/formats/word.md「目录两遍法」 | `docwk.py word-measure 草稿.docx` 取实测页（转调 word_measure.ps1、自带 Bypass，`--app` 选侧；两侧口径有分页差，交付说明写走的那侧）→ `docwk.py toc-patch 草稿.docx pages.json 成品.docx`；只有「PDF 原件带书签且本机没 Office」才用 `toc-from-pdf`——无书签退 3 打 `NO_OUTLINE`，别拿它的空表去回填 |
 | 手写过 pPr/rPr/tblPr/tcPr | — | `ooxml_normalize.py --check`（必须 0） |
 | 用别人规定的模板写（填空 / 整册生成） | templates/README.md ＋ templates/_spec-template.json | 填空走 `fill_docx.py`；整册走任务目录里的 builder → Kit convert → `toc_from_pdf.py` → `toc_patch.py` |
 | 缺图 / 有参考文档（教材、旧稿） | — | `ref_images.py` 抽图 + 图注对照表 |
@@ -85,7 +85,7 @@ description: 任务涉及 Word/PPT/Excel/PDF 文件（.docx/.pptx/.xlsx/.pdf 等
 | Excel .xlsx | references/formats/xlsx.md | 单元格值/公式断言 | 0 页；含公式必过重算 |
 | PDF | references/formats/pdf.md | 页数/书签/抽文本/内嵌图对账 | 模板类必渲原件首页对照 |
 
-渲染落位：成品页图 → `<图片输出目录>`（带主题前缀，目录由宿主自己定）；中间产物 → `<任务目录>`（Kit/LibreOffice render 的 `--output-dir` 必须是**尚不存在**的子目录，先建父目录再渲，读完只删该父目录）。
+渲染落位：成品页图 → `<图片输出目录>`（带主题前缀，目录由宿主自己定）；中间产物 → `<任务目录>`（直调 Kit/LibreOffice render 时 `--output-dir` 必须是**尚不存在**的子目录——`docwk.py render`/`pptx-render` 的 Kit 腿已自己落 `out/_kit` 再搬图收口（第八份外部评测 P1-2：以前传已存在目录会 EEXIST 空手退 3），手工调 kit 才需要守这条）。
 
 ## 6. 铁律
 
@@ -122,7 +122,7 @@ description: 任务涉及 Word/PPT/Excel/PDF 文件（.docx/.pptx/.xlsx/.pdf 等
 | word_pagepng.ps1 ＋ pdf2png.py | Word/WPS 文字导出指定页 PNG（`-App auto` 先 Word 后 KWPS；仅 Windows＋任一套件）；PDF→PNG 那一步由 pdf2png.py 干（有 Kit 用 Kit，没 Kit 用 PyMuPDF，版面仍是 Word 定的）；`pdf-render` 也走它 | 图数不足退 3、COM 不可用退 4、缺库退 4 |
 | word_measure.ps1 | Word/WPS 文字实测页数/标题页码/封面折行/列宽（`-App` 选侧；仅 Windows＋任一套件） | PAGES≤0 退出 3 |
 | layout_probe.py | 像素探测：线长/越界/居中/折行（判线端对齐传 `--checks hlines`，hlines 是输出组名） | 与期望不符 |
-| toc_from_pdf.py / toc_patch.py | PDF 书签取页码 / 回填 `__PG__` | 页码差 1 即重取；pages.json 形态不符直接退 2（带 usage，不再抛 traceback） |
+| toc_from_pdf.py / toc_patch.py | PDF 书签取页码 / 回填 `__PG__`。书签 dest 认 `/Dest` 与 `/A(GoTo)` 两种形态；无书签退 3 打 `NO_OUTLINE`、页树不可退 3 打 `PDF_NO_PAGETREE`、页码全空退 3——**都不产空表**（第八份外部评测 P1-1：此前带病发版） | 页码差 1 即重取；pages.json 形态不符直接退 2（带 usage，不再抛 traceback） |
 | ooxml_normalize.py | 修 OOXML 子元素定序 | `--check` 违规 ≠ 0 |
 | docx_helpers.py | 工具库（字体/段落/表格定宽/定序插入） | — |
 | ref_images.py | 从参考文档抽图 + 图注对照 | 抽图数 vs 文档图片数 |

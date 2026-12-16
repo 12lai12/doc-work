@@ -297,6 +297,25 @@ def build_resume(x, out):
     return n
 
 
+# ---------------------------------------------------------------- 样本三之补：带书签 PDF / 形态错的 packs
+# （2026-12-16 第八份外部评测 P1-1/P2-2：toc-from-pdf 两条路、fill --packs 两种形态错，名册此前零覆盖）
+def build_bookmarked(x, out):
+    """三级书签的 2 页 PDF（有书签侧样本）：先按 build_resume 造同形态文本层，再挂书签另存。
+    dest 走 /A<<GoTo/D[… 0 R]>> 形态——正是旧解析器只认 /Dest 时会全空页码的那种。"""
+    tmp = out + '.plain'
+    n = build_resume(x, tmp)
+    doc = x.fitz.open(tmp)
+    doc.set_toc([[1, '第 1 章 示例', 1], [2, '1.1 示例节', 1],
+                 [3, '1.1.1 示例小节', 2], [1, '第 2 章 示例', 2]])
+    doc.save(out)
+    doc.close()
+    os.remove(tmp)
+    return n
+
+
+FILL_BADSHAPE = [{"find": "示例", "replace": "占位"}]   # 缺 para 键：apply_packs 曾在 int(pk["para"]) 抛裸 KeyError
+
+
 # ---------------------------------------------------------------- 样本四：坏 xref 扫描件
 def raster_page(fitz, lines, dpi=200, quality=72):
     """先把中文画进一个带文本层的页，再光栅化成 JPEG——位图里的中文是打印体、大字号、纯黑白，
@@ -751,10 +770,14 @@ def gen(out):
     x = Kit(pymupdf, _imp("docx", "造两份合成 docx"))
     jobs = []
     for name, fn in (("form-baseline.docx", build_form), ("sample-report.docx", build_report),
-                     ("resume.pdf", build_resume), ("pdf-broken-xref.pdf", build_scan)):
+                     ("resume.pdf", build_resume), ("pdf-broken-xref.pdf", build_scan),
+                     ("bookmarked.pdf", build_bookmarked)):
         p = os.path.join(out, name)
         fn(x, p)
         jobs.append((name, p))
+    bp = os.path.join(out, "fill-badshape.json")
+    open(bp, "w", encoding="utf-8").write(json.dumps(FILL_BADSHAPE, ensure_ascii=False) + chr(10))
+    jobs.append(("fill-badshape.json", bp))
     # 第四轮外部评测（P1-1/P1-2/P2-2/P1-3）的反形态样本：判据以前看不见的那些形态
     for name, fn in (("heading-style.docx", build_heading_style),
                      ("chapter-outline.docx", build_chapter_outline),
@@ -780,7 +803,8 @@ def verify(out, pymupdf, pypdf):
     docx = _imp("docx", "回读 docx 形态")
     files = ["form-baseline.docx", "sample-report.docx", "resume.pdf", "pdf-broken-xref.pdf",
              "heading-style.docx", "chapter-outline.docx", "order-violation.docx",
-             "fill-cjk.docx", "fill-cjk-values.json"]
+             "fill-cjk.docx", "fill-cjk-values.json",
+             "bookmarked.pdf", "fill-badshape.json"]
     total = 0
     present = 0
     for f in files:
@@ -931,7 +955,7 @@ def verify(out, pymupdf, pypdf):
             say("sample-report PAGE 域恰在 1 个部件", len(s["page_parts"]) == 1, "%s" % (s["page_parts"],))
             say("sample-report 目录是 TOC 域", s["toc_field"] >= 1, "TOC域=%s" % s["toc_field"])
 
-    for f in ("resume.pdf", "pdf-broken-xref.pdf"):
+    for f in ("resume.pdf", "pdf-broken-xref.pdf", "bookmarked.pdf"):
         p = os.path.join(out, f)
         if not os.path.exists(p):
             continue
@@ -940,6 +964,40 @@ def verify(out, pymupdf, pypdf):
         d.close()
         hits = [w for w in BANNED + ("@", "1380000", "1390000") if w in txt]
         say("%s 文本层无原项目词与联系方式" % f, not hits, "命中=%s" % hits if hits else "回扫干净")
+
+    # 第八份外部评测 P1-1/P2-2：样本要真喂到被测脚本身上——形态断言全过但脚本吃不下，等于没样本。
+    # 这里跑的是与名册格同一批行为断言的最小版（名册格在 regress 里，两者互为哨兵）。
+    import subprocess, tempfile
+    _toc = os.path.join(SCRIPTS, "toc_from_pdf.py")
+    if os.path.exists(os.path.join(out, "bookmarked.pdf")):
+        _j = os.path.join(tempfile.gettempdir(), "mkf_toc.json")
+        r1 = subprocess.run([sys.executable, "-X", "utf8", _toc, os.path.join(out, "bookmarked.pdf"), _j],
+                            capture_output=True, timeout=60)
+        _o = (r1.stdout or b"").decode("utf-8", "replace")
+        _map = False
+        try:
+            _rows = json.load(open(_j, encoding="utf-8"))
+            _map = bool(_rows) and all(r.get("page") for r in _rows)
+        except Exception:
+            pass
+        say("toc-from-pdf 吃下 bookmarked.pdf（退0且页码全映射）", r1.returncode == 0 and _map,
+            "rc=%s 尾行=%s" % (r1.returncode, _o.strip().splitlines()[-1][:60] if _o.strip() else "空"))
+    if os.path.exists(os.path.join(out, "resume.pdf")):
+        r2 = subprocess.run([sys.executable, "-X", "utf8", _toc, os.path.join(out, "resume.pdf"),
+                             os.path.join(tempfile.gettempdir(), "mkf_toc2.json")],
+                            capture_output=True, timeout=60)
+        _o2 = (r2.stdout or b"").decode("utf-8", "replace") + (r2.stderr or b"").decode("utf-8", "replace")
+        say("toc-from-pdf 对无书签 PDF 退3 打 NO_OUTLINE 不裸崩", r2.returncode == 3 and "NO_OUTLINE" in _o2 and "Traceback" not in _o2,
+            "rc=%s" % r2.returncode)
+    _fill = os.path.join(SCRIPTS, "fill_docx.py")
+    if os.path.exists(os.path.join(out, "fill-badshape.json")):
+        r3 = subprocess.run([sys.executable, "-X", "utf8", _fill, os.path.join(out, "sample-report.docx"),
+                             os.path.join(out, "fill-cjk-values.json"),
+                             os.path.join(tempfile.gettempdir(), "mkf_fill.docx"), "--packs"],
+                            capture_output=True, timeout=60)
+        _o3 = (r3.stdout or b"").decode("utf-8", "replace") + (r3.stderr or b"").decode("utf-8", "replace")
+        say("fill --packs 喂 token 表退2 打形态不符（假绿已堵）", r3.returncode == 2 and "形态不符" in _o3 and "OK ->" not in _o3,
+            "rc=%s" % r3.returncode)
 
     mf = MANIFEST
     if os.path.exists(mf):
@@ -955,8 +1013,12 @@ def verify(out, pymupdf, pypdf):
         nocap = [c["id"] for c in cells
                  if c["id"] != "assertions-bite" and not (c.get("requires") or {}).get("caps")]
         say("除自证格外每格都标 requires.caps", not nocap, "未标=%s" % nocap)
-        known = {"word", "kit", "soffice", "pymupdf", "pdf2docx", "pypdf", "rapidocr",
-                 "python_docx", "openpyxl", "python_pptx", "excel", "powerpnt", "venv", "py_alt"}
+        # 与 docwk._cap 的能力表对齐（0.1.13 加 WPS 侧六名时这里没跟——本轮 make_fixtures --check 才暴露）
+        known = {"word", "word_com", "office_com", "kit", "soffice", "pymupdf", "pdf2docx", "pypdf", "rapidocr",
+                 "python_docx", "openpyxl", "python_pptx", "pptx", "excel", "excel_com", "powerpnt", "ppt_com",
+                 "venv", "py_alt",
+                 "kwps", "wps_word", "ket", "wps_excel", "kwpp", "wps_ppt", "wpscli", "wps",
+                 "ms_word", "ms_excel", "ms_ppt"}
         used = sorted({x for c in cells for cap in (c.get("requires") or {}).get("caps", []) for x in cap.split("|") if x})   # 复合写法 kit|pymupdf 拆开对账（_cap 同口径）
         bad = [c for c in used if c not in known]
         say("requires.caps 全在能力表内", not bad, "不认识=%s 已标=%s" % (bad, used))

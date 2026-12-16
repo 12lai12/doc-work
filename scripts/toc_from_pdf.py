@@ -1,8 +1,10 @@
 # -*- coding: utf-8 -*-
-"""从 Kit 转出的 PDF 里读 /Outlines 书签，输出 {一级标题文本: 物理页码}。
-用法: toc_parse.py <pdf> <out.json>
+"""从 Kit 转出的 PDF 里读 /Outlines 书签，输出 [{title, level, page}, …] 给 toc-patch。
+用法: toc_from_pdf.py <pdf> <out.json>
+退码：0 出 json；2 用法错；3 页树读不出（PDF_NO_PAGETREE）或无书签（NO_OUTLINE）——
+     目录页码回填请改走 docwk.py word-measure 的 Word 实测（外部评测 P1-1：这两条以前是裸 traceback）。
 """
-import sys, re, json, zlib
+import sys, os, re, json, zlib
 sys.stdout.reconfigure(encoding='utf-8')
 
 def load_objects(data):
@@ -24,8 +26,11 @@ def page_order(objs, data):
                 root = num
                 break
     if root is None:
-        # 退路：文档里 /Pages 通常最后一个
+        # 退路：文档里 /Pages 通常最后一个。纯 xref stream/对象流压缩的 PDF 会一条都不中——
+        # 对空列表 max() 直接 ValueError（外部评测 P1-1）；读不出即返空，由 main 打契约行退 3。
         cands = [n for n, b in objs.items() if b'/Type/Pages' in b]
+        if not cands:
+            return []
         root = max(cands)
     order = []
     def walk(num, depth=0):
@@ -69,6 +74,9 @@ def main():
     data = open(pdf, 'rb').read()
     objs = load_objects(data)
     pages = page_order(objs, data)
+    if not pages:
+        print('PDF_NO_PAGETREE（页树不可定位：可能对象流压缩；用 Kit/Word 重导 PDF，或改走 docwk.py word-measure 取实测页码）')
+        sys.exit(3)
     pindex = {num: i + 1 for i, num in enumerate(pages)}
     # 找 /Outlines 根
     root = None
@@ -82,20 +90,42 @@ def main():
             if re.search(rb'/Type\s*/Outlines', body) or (b'/First' in body and b'/Title' not in body):
                 root = num
                 break
+    if root is None:
+        print('NO_OUTLINE（本 PDF 无书签：目录页码请走 docwk.py word-measure 实测，或给源 docx 开书签后重导）')
+        sys.exit(3)
     result = []
-    if root is not None:
+
+    def dest_page(body):
+        r"""书签条目 → 物理页码；认四种形态。
+        /Dest [N 0 R …]、/Dest N 0 R、/A<</S/GoTo/D[…]>>（Word 与 pymupdf set_toc 实测形态——
+        旧码只认 /Dest，书签解析通了页码也全空，等于换个姿势的假绿）、/A NN 0 R 间接 GoTo。"""
+        m = re.search(rb'/Dest\s*\[\s*(\d+)\s+0\s+R', body)
+        if m:
+            return pindex.get(int(m.group(1)))
+        m = re.search(rb'/Dest\s+(\d+)\s+0\s+R', body)
+        if m:
+            return pindex.get(int(m.group(1)))
+        m = re.search(rb'/A\s*<<(.*?)>>', body, re.S)
+        if m and b'/GoTo' in m.group(1):
+            d = re.search(rb'/D\s*\[\s*(\d+)\s+0\s+R', m.group(1)) or re.search(rb'/D\s+(\d+)\s+0\s+R', m.group(1))
+            if d:
+                return pindex.get(int(d.group(1)))
+            return None
+        m = re.search(rb'/A\s+(\d+)\s+0\s+R', body)
+        if m:
+            ab = objs.get(int(m.group(1)), b'')
+            if b'/GoTo' in ab:
+                d = re.search(rb'/D\s*\[\s*(\d+)\s+0\s+R', ab) or re.search(rb'/D\s+(\d+)\s+0\s+R', ab)
+                if d:
+                    return pindex.get(int(d.group(1)))
+        return None
+
+    if True:  # root 必在场（上面已退 3）；保留缩进层免扩大 diff
         def walk_outline(num, lvl, depth=0):
             body = objs.get(num, b'')
             tm = re.search(rb'/Title\s*(<[^>]*>|\((?:[^()\\]|\\.)*\))', body)
             title = decode_title(tm.group(1)) if tm else ''
-            dest = re.search(rb'/Dest\s*\[\s*(\d+)\s+0\s+R', body)
-            if dest is None:
-                a = re.search(rb'/Dest\s*(\d+)\s+0\s+R', body)
-                if a:
-                    ref = int(a.group(1))
-                    nxt = objs.get(ref, b'')
-                    dest = re.search(rb'/\[\s*(\d+)\s+0\s+R', nxt)
-            pg = pindex.get(int(dest.group(1))) if dest else None
+            pg = dest_page(body)
             result.append({'title': title, 'level': lvl, 'page': pg})
             first = re.search(rb'/First\s+(\d+)\s+0\s+R', body)
             if first and depth < 30:
@@ -110,7 +140,10 @@ def main():
     if _d and not os.path.isdir(_d):
         os.makedirs(_d, exist_ok=True)
     json.dump(result, open(outp, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
-    print('pages', len(pages), 'outline items', len(result))
+    _nullpg = sum(1 for r in result if r['page'] is None)
+    print('pages', len(pages), 'outline items', len(result), ('页码空 %d/%d（书签是命名目标/远端引用，toc-patch 前先看这行，别拿空页码回填）' % (_nullpg, len(result))) if _nullpg else '页码全映射')
+    if result and _nullpg == len(result):
+        sys.exit(3)   # 全空页码等于没读到：退 3 出声，不许写一份「成功」的空表
     for r in result[:6]:
         print(' ', r['level'], r['page'], r['title'][:40])
 
