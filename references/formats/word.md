@@ -11,7 +11,7 @@ python-docx（环境里已装就直接用，部分宿主的自带 Python 预装�
 
 ## 渲染预算
 默认 0 页；**有封面/表格必渲第 1 页**（线端对齐只认 `layout_probe` 的 `hlines`），其余只在版式风险点（对齐改动、分页敏感）渲改动页，一次出齐再读图。
-判版式/页码**优先走 Word**：探针 `python scripts/docwk.py doctor`，`WORD_COM = ok <版本>` 就能用 `pwsh -File scripts/word_pagepng.ps1 -Path 成品.docx -Pages 1 -OutDir <新建目录>` 出 Word 版式 PNG、`pwsh -File scripts/word_measure.ps1 -Path 成品.docx` 出实测页（版本与耗时按你机器实测为准）。Word 不可用（非 Windows，或受限沙箱报 `80080005`）时改用 `python scripts/docwk.py render`，它自己降级到 Kit／系统 LibreOffice 并打印 `CHANNEL=kit|lo`，交付说明照那个值写通道。
+判版式/页码**优先走 Office COM——Word 或 WPS 文字（KWPS，`word_pagepng.ps1 -App auto` 先微软后 WPS）**：探针 `python scripts/docwk.py doctor`，`WORD_COM = ok <版本>` 就能用 `pwsh -File scripts/word_pagepng.ps1 -Path 成品.docx -Pages 1 -OutDir <新建目录>` 出该套件版式 PNG、`pwsh -File scripts/word_measure.ps1 -Path 成品.docx` 出实测页（版本与耗时按你机器实测为准；走的是哪侧由 `SUITE=`／`CHANNEL=word|wps` 报出，`wps` 也是真值通道、口径按 WPS）。两侧 COM 都不可用（非 Windows，或受限沙箱报 `80080005`）时才改用 `python scripts/docwk.py render`，它自己降级到 Kit／系统 LibreOffice 并打印 `CHANNEL=kit|lo`，交付说明照那个值写通道。
 
 ## 目录两遍法（静态目录回填，页码只认实测）
 
@@ -31,3 +31,16 @@ python-docx（环境里已装就直接用，部分宿主的自带 Python 预装�
 - **`.docx → .doc`：LibreOffice Kit 报 `unsupported-format`，Word 支持**——`SaveAs2($out, 0)` 一次即可（体积随文件而定，别拿别人的数字当判据）。交付要求 .doc 时靠这一步；没有 Word 的机器先试 `soffice --headless --convert-to doc`，成不成当场见分晓，不行就报用户改交 .docx，别默默改扩展名糊过去。
 - 控制台中文乱码：Python 输出走 sys.stdout.reconfigure(encoding='utf-8') 或落 UTF-8 文件再读。
 - **表宽与缩进这两类静默错已交给断言**：`python scripts/verify_format.py` 的「表格溢出版心 张=0」「首行缩进疑似多乘100 处=0」，判据与修法见 `pitfalls.md` §2、§3。改完表宽/缩进先跑它，再渲图。
+
+## WPS 存过的件：`w14:textFill` 不是定序违规（2026-12-16 实测）
+- 同一份 docx 用 Word 另存后跑定序是干净的；**经 WPS 文字（KWPS）`SaveAs2` 存一遍再查就报一大片**——实测一份样式多的文件报 238 项（示例值，按你的文件重测为准），全在 `styles.xml` 里各样式 `rPr` 下的 `<w14:textFill>`。
+- 那是 `word/2010/wordml` 的扩展位、位置合法（Word 自己写的也在 `szCs` 之后）。老写法只比 localname 才误报；更坏的是老「修复」会把这些合法元素挪到容器末尾＝把合规标记改坏。
+- 已修（2026-12-16）：定序判据只认 `w:`（wordprocessingml）命名空间的子元素，`w14:`/`wps:`/`mc:` 一类扩展元素原地保留、不计违规，只在输出加一行计数。
+- 探针：`python scripts/docwk.py normalize IN.docx --check`（同 `python scripts/ooxml_normalize.py IN.docx --check`）——应见 `EXT 扩展命名空间子元素: … w14:textFill xN` 行且「违规容器合计: 0」；**EXT 行是提示、不是红**，别当缺陷报给用户。
+- 口径：Word 侧另存与 WPS 侧另存不共用一次结论——件在两套之间往返过，就在当前这一侧重跑 `normalize --check` ＋ `check`。
+
+## 汉字 run 没声明 `w:eastAsia`（写路径问题，两套 Office 都吃）
+- 实测（2026-12-16）：仓库三个 fixture 的 `settings.xml` 里 `themeFontLang` 的 eastAsia 都是 `ja-JP`，且含汉字的 run 有 9~10 个没声明 `w:eastAsia`（计数以你的文件实测为准）。
+- 后果：未显式声明的中文落到日文字体上，本机缺该字体时被替代 → 字宽/行高变化、整版偏移，页码与目录跟着漂。出处：python-docx issue #1601 https://github.com/python-openxml/python-docx/issues/1601 ；金山的字体兼容口径 https://www.wps.cn/article/wps-word-ziti-jianrong.html （**换 WPS 渲染也躲不过这一条**）。
+- 处置（写路径）：逐 run 显式中文字体——`docx_helpers.set_font(run, ea="宋体", asc="Times New Roman")`（`w:rFonts` 的 `w:eastAsia` 与 `w:ascii`/`w:hAnsi` 分开给），别只赋 `run.font.name`；模板自带的 `themeFontLang` 顺手核一遍。
+- 探针：`python scripts/docwk.py spec IN.docx -o spec.json` 看逐段 `ea`（含汉字的段落 `ea=null` 即没声明），收口看 `docwk.py check` 里的「正文中文字体 / 一级中文字体」两格；读格式一律走原始 XML（`docx_helpers.rinfo(run)` 取 `w:rFonts` 的 `w:eastAsia`），**别读高层 `run.font.name`**（只回 ascii 那一路）。

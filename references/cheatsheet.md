@@ -135,7 +135,12 @@ for ph in slide.placeholders:
 prs.save("out.pptx")
 ```
 
-## D. Word COM（PowerShell）：互转 / 读真实页码 / 刷新目录
+## D. Word 类 COM（PowerShell）：互转 / 读真实页码 / 刷新目录
+
+> 下面 `Word.Application` 在只装 WPS 的机器上换成 `KWPS.Application` 即可，其余调用签名实测一致
+> （四参 `Documents.Open`、六参 `ExportAsFixedFormat`、`ComputeStatistics`、`Range.Information`）。
+> 不想手挑就把这段交给 `scripts/docwk.py`（`render` / `word-measure` 走 `office_suite.ps1` 自动判族）。
+> 演示组件不同：`KWPP.Application` 写 `Visible` 会抛 HRESULT，见 `references/formats/pptx.md`。
 
 > **Word COM 可用性要先探一次再下结论**：探针 `python scripts/docwk.py doctor`——它打 `WORD_COM / KIT / SOFFICE / PDFLIBS / 建议通道`，当场说明这轮走哪级通道（示例值按你机器实测为准）。Word 可用时 Open / Repaginate / ComputeStatistics / Information(3) / ExportAsFixedFormat / SaveAs2 都正常，目录页码就靠它测。**若**报 `80080005 CO_E_SERVER_EXEC_FAILURE` 或 `0x800A13E9`，只有两种成因：本机没有桌面版 Word（非 Windows 一律如此），或 Windows 沙箱禁了命名管道与跨进程 RPC（受限模式）——**重试无用**，直接降到 Kit／系统 LibreOffice 通道，并在交付说明写清版式以降级通道为准。下面配方只在装有桌面版 Word 的 Windows 上有效。
 > 替代路径（仅 Word 不可用时）：LibreOffice 转 PDF 后读 PDF 的 `/Outlines` 书签表拿「标题到真实页码」，不需要截图（判据见 `verify.md` 收口段）——`python scripts/docwk.py toc-from-pdf 成品.pdf pages.json`。

@@ -7,6 +7,7 @@ r"""pptx_check —— PPT 的断言层（默认不渲图）。
   现在用 TextFrame2.TextRange.BoundHeight 直接量，禁止再逐页读图。
 
 用法：python pptx_check.py IN.pptx [--no-com] [--max-chars 350] [--min-font 12] [--min-dpi 120]
+       [--app auto|PowerPoint.Application|KWPP.Application|WPP.Application]
 退出码：0 无 FAIL；1 有 FAIL；2 用法/输入错。
 """
 import sys, os, json, shutil, subprocess, tempfile
@@ -23,6 +24,21 @@ def _ps_shell():
 
 
 PS_SHELL = _ps_shell()
+
+
+def _kill_office_pids(pidfile):
+    """按 ps1 回执精确收拾本次新增 PID。超时杀的是 powershell 本体，ps1 的 finally 来不及跑，
+    只能靠这份回执收尾；只杀回执里记的号，绝不按进程名杀（WPS 同名进程里混着用户自己开的实例）。"""
+    try:
+        with open(pidfile, encoding='ascii', errors='ignore') as f:
+            ids = [int(x) for x in f.read().replace(',', ' ').split() if x.isdigit()]
+    except Exception:
+        return
+    for pid in ids:
+        try:
+            subprocess.run(['taskkill', '/PID', str(pid), '/F'], capture_output=True, timeout=15)
+        except Exception:
+            pass
 
 try:
     sys.stdout.reconfigure(encoding='utf-8')
@@ -77,27 +93,37 @@ def installed_fonts():
     return names
 
 
-def com_measure(path):
-    """调 PowerPoint COM 量溢出/越界。拿不到就返回 (None, 原因)，绝不假装成功。"""
+def com_measure(path, app=None):
+    """调 PowerPoint/WPS 演示 COM 量溢出/越界。拿不到就返回 (None, 原因)，绝不假装成功。
+
+    2026-12-16 WPS 适配：-PidFile 透传 ps1 的 PID 回执（超时被杀时靠它收尾），
+    -App 透传给 pptx_measure.ps1 选 COM 入口；都不传时 ps1 走 auto，老调用方行为不变。"""
     ps1 = os.path.join(HERE, 'pptx_measure.ps1')
     if not os.path.exists(ps1):
         return None, 'pptx_measure.ps1 缺失'
+    tmpd = tempfile.mkdtemp(prefix='pptxms_')
+    pidfile = os.path.join(tmpd, 'office.pids')
+    cmd = [PS_SHELL, '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ps1, '-Path', path, '-PidFile', pidfile]
+    if app:
+        cmd += ['-App', app]
     try:
-        p = subprocess.run([PS_SHELL, '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ps1, '-Path', path],
-                           capture_output=True, timeout=180)
+        p = subprocess.run(cmd, capture_output=True, timeout=180)
         txt = (p.stdout or b'').decode('utf-8', 'ignore').strip()
-        # stdout 契约：只取首个以 { 开头的行——诊断一律走 stderr（外部评测 P1-3：诊断行曾把整段
+        # stdout 契约：只取首个以 { 开头的行——诊断（SUITE= 等）一律走 stderr（外部评测 P1-3：诊断行曾把整段
         # json.loads 挤成 Extra data，两条版式断言整行消失却只留一句 WARN）。照 xlsx_check 的收口写法。
         first = next((ln.strip() for ln in txt.splitlines() if ln.strip().startswith('{')), '')
         if p.returncode != 0 or not first:
             err_tail = (p.stderr or b'').decode('utf-8', 'ignore').strip()
-            return None, 'COM 不可用（受限沙箱或未装 PowerPoint）：' + (txt or err_tail)[:120]
+            return None, 'COM 不可用（受限沙箱或未装 PowerPoint/WPS 演示）：' + (txt or err_tail)[:120]
         d = json.loads(first)
         if d.get('error'):
             return None, 'COM 报错：' + str(d['error'])[:120]
         return d, None
     except Exception as e:
+        _kill_office_pids(pidfile)  # 超时/异常：ps1 的 finally 没跑到，按回执补杀
         return None, 'COM 调用失败：' + str(e)[:120]
+    finally:
+        shutil.rmtree(tmpd, ignore_errors=True)
 
 
 def main(argv):
@@ -114,6 +140,7 @@ def main(argv):
     max_chars = int(argv[argv.index('--max-chars') + 1]) if '--max-chars' in argv else 350
     min_font = float(argv[argv.index('--min-font') + 1]) if '--min-font' in argv else 12.0
     min_dpi = int(argv[argv.index('--min-dpi') + 1]) if '--min-dpi' in argv else 120
+    app = argv[argv.index('--app') + 1] if '--app' in argv else None  # 透传给 pptx_measure.ps1；缺省 None=不传，ps1 侧 auto
 
     from pptx_probe import spec_of
     spec = spec_of(src, detail=True)
@@ -165,7 +192,7 @@ def main(argv):
     if '--no-com' in argv:
         add('NOTE', 'COM 量测', '按 --no-com 跳过；溢出/越界这两条这次没验')
     else:
-        m, err = com_measure(src)
+        m, err = com_measure(src, app)
         if m is None:
             add('WARN', 'COM 量测', (err or '不可用') + '——「文字溢出/形状越界」两条本次未验，别当通过')
         else:

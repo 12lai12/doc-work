@@ -696,8 +696,7 @@
       "Traceback",
       "No module named"
      ]
-    }
-,
+    },
     {
      "cmd": [
       "venvpy",
@@ -835,6 +834,261 @@
       "Traceback"
      ],
      "no_pycache": true
+    }
+   ]
+  },
+  {
+   "id": "wps-cli-convert",
+   "tier": "quick",
+   "origin": "2026-12-16 WPS 适配：kwpsconvert 是免 COM 的第二条 WPS 通道（受限沙箱禁跨进程 RPC 时唯一还能走通的一条）。实测直调 wpscli.exe 被父进程签名校验拒，必须走 kwpsconvert.exe",
+   "desc": "docx→pdf 走 WPS 命令行：退码 0、产物落盘、CHANNEL=wps-cli 如实报口径",
+   "steps": [
+    {
+     "cmd": [
+      "wps-convert",
+      "{FIX}/sample-report.docx",
+      "--to",
+      "pdf",
+      "-o",
+      "{TMP}/w.pdf"
+     ],
+     "exit": 0,
+     "contains": [
+      "CHANNEL=wps-cli"
+     ],
+     "not": [
+      "Traceback",
+      "WPS_CONVERT_FAIL"
+     ],
+     "min_kb": "{TMP}/w.pdf=20"
+    }
+   ]
+  },
+  {
+   "id": "wps-native-roundtrip",
+   "tier": "full",
+   "requires": {
+    "caps": [
+     "kwps"
+    ]
+   },
+   "origin": "2026-12-16 WPS 适配：用户交来 .wps 原件是 WPS 场景最常见的入口。实测 KWPS 按扩展名推断存 .wps（36531 字节）、只读重开仍 7 页 484 词、给码 16 存回 docx 后判据全绿",
+   "desc": "docx→.wps→docx 往返：两步都成，回来的文件页数与内容判据不变",
+   "steps": [
+    {
+     "cmd": [
+      "pwsh",
+      "wps_convert_com",
+      "-Path",
+      "{FIX}/sample-report.docx",
+      "-Out",
+      "{TMP}/rt.wps",
+      "-App",
+      "KWPS.Application",
+      "-Format",
+      "-1"
+     ],
+     "exit": 0,
+     "contains": [
+      "WPS_OK",
+      "family=wps"
+     ],
+     "not": [
+      "WPS_ERR",
+      "Traceback"
+     ],
+     "min_kb": "{TMP}/rt.wps=10"
+    },
+    {
+     "cmd": [
+      "pwsh",
+      "wps_convert_com",
+      "-Path",
+      "{TMP}/rt.wps",
+      "-Out",
+      "{TMP}/rt.docx",
+      "-App",
+      "KWPS.Application",
+      "-Format",
+      "16"
+     ],
+     "exit": 0,
+     "contains": [
+      "WPS_OK"
+     ],
+     "not": [
+      "WPS_ERR",
+      "null-valued"
+     ],
+     "min_kb": "{TMP}/rt.docx=10"
+    },
+    {
+     "cmd": [
+      "check",
+      "{TMP}/rt.docx"
+     ],
+     "exit": 0,
+     "contains": [
+      "FAIL 合计 0"
+     ],
+     "not": [
+      "Traceback"
+     ]
+    },
+    {
+     "cmd": [
+      "normalize",
+      "{TMP}/rt.docx",
+      "--check"
+     ],
+     "exit": 0,
+     "contains": [
+      "违规容器合计: 0"
+     ],
+     "not": [
+      "Traceback"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "wps-render-channel",
+   "tier": "full",
+   "requires": {
+    "caps": [
+     "kwps",
+     "kit|pymupdf",
+     "python_docx"
+    ]
+   },
+   "origin": "2026-12-16 WPS 适配：旧口径把 WPS 判 blocked，纯 WPS 机器 render 一律退 CHANNEL=kit——页码与线宽全靠 LibreOffice 估。现要求按 WPS 出图且 CHANNEL 如实分口径",
+   "desc": "钉 KWPS 跑 render：SUITE=wps、CHANNEL=wps、图数达标；不许谎报成 word 或降级到 kit",
+   "steps": [
+    {
+     "cmd": [
+      "render",
+      "{FIX}/sample-report.docx",
+      "--out",
+      "{TMP}/wr",
+      "--pages",
+      "1,2"
+     ],
+     "env": {
+      "DOC_WORK_OFFICE_APP": "KWPS.Application"
+     },
+     "exit": 0,
+     "contains": [
+      "SUITE=wps",
+      "CHANNEL=wps",
+      "PNG=2/2"
+     ],
+     "not": [
+      "CHANNEL=kit",
+      "CHANNEL=word",
+      "Traceback"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "wps-word-measure",
+   "tier": "full",
+   "requires": {
+    "caps": [
+     "kwps"
+    ]
+   },
+   "origin": "2026-12-16 WPS 适配：目录页码只能实测。本机对照——Word 与 KWPS 对三个 fixture 的 ComputeStatistics(2)/(0)/(3) 逐项相同",
+   "desc": "KWPS 跑 word_measure：出 PAGES/TABLES/PG 契约行，且不被 WPS 的窗口/进程差异卡死",
+   "steps": [
+    {
+     "cmd": [
+      "pwsh",
+      "word_measure",
+      "{FIX}/sample-report.docx",
+      "-App",
+      "KWPS.Application"
+     ],
+     "exit": 0,
+     "contains": [
+      "PAGES=",
+      "SUITE=wps"
+     ],
+     "not": [
+      "null-valued",
+      "A parameter cannot be found",
+      "Traceback"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "wps-excel-recalc",
+   "tier": "full",
+   "requires": {
+    "caps": [
+     "ket"
+    ]
+   },
+   "origin": "2026-12-16 WPS 适配：openpyxl 只读缓存值，重算必须靠表格程序。实测 KET 的 CalculateFullRebuild 与 SaveAs(51) 均可用",
+   "desc": "KET 重算另存：单行 JSON 契约不破、产物存在",
+   "steps": [
+    {
+     "cmd": [
+      "pwsh",
+      "xlsx_recalc",
+      "-Path",
+      "{FIX}/sample-formulas.xlsx",
+      "-Out",
+      "{TMP}/ket.xlsx",
+      "-App",
+      "KET.Application"
+     ],
+     "exit": 0,
+     "contains": [
+      "\"ok\":true",
+      "SUITE=wps"
+     ],
+     "not": [
+      "saveas-miss",
+      "null-valued",
+      "Traceback"
+     ],
+     "min_kb": "{TMP}/ket.xlsx=1"
+    }
+   ]
+  },
+  {
+   "id": "wps-pptx-measure",
+   "tier": "full",
+   "requires": {
+    "caps": [
+     "kwpp"
+    ]
+   },
+   "origin": "2026-12-16 WPS 适配：KWPP 写 Visible 抛 HRESULT（社区结论是「演示必须亮窗」，实测 WindowState=2 可静默）。溢出判据依赖 TextFrame2.TextRange.BoundHeight，本机验通",
+   "desc": "KWPP 量溢出/越界：JSON 单行、溢出断言在场、不因静默失败崩",
+   "steps": [
+    {
+     "cmd": [
+      "pwsh",
+      "pptx_measure",
+      "-Path",
+      "{FIX}/deck-overflow.pptx",
+      "-App",
+      "KWPP.Application"
+     ],
+     "exit": 0,
+     "contains": [
+      "slides",
+      "overflow",
+      "SUITE=wps"
+     ],
+     "not": [
+      "\"error\"",
+      "null-valued",
+      "Traceback"
+     ]
     }
    ]
   }

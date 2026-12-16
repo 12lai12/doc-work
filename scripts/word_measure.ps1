@@ -9,43 +9,49 @@
 
   前提：本机装了 Word；被打开的文件是副本（Word 打开不 Save 不会改文件）。
 
+  2026-12-16 WPS 适配：COM 入口交给 office_suite.ps1 解析——-App auto（缺省）先试
+  Word.Application，本机没有或被 WPS 顶替时退到 KWPS.Application；走的是哪一侧由 stderr 的
+  SUITE= 行报出。收尾不再按进程名收拾 WINWORD（WPS 常驻多个无窗口实例，照搬等于替用户关文档），
+  改为只收拾 -PidFile 回执里本次新增且无主窗口的 PID。stdout 仍只有 PAGES=/TABLES=/PG= 等契约行。
+
 .EXAMPLE
   pwsh -File word_measure.ps1 -Path sample.docx
   pwsh -File word_measure.ps1 -Path sample.docx -Keys "一、","二、","参考文献","附录"
+  powershell -File word_measure.ps1 -Path sample.docx -App KWPS.Application -PidFile run.pids
 #>
 param(
   [Parameter(Mandatory=$true)][Alias('InputFile','File')][string]$Path,
+  [ValidateSet('auto', 'Word.Application', 'KWPS.Application', 'WPS.Application')][string]$App = 'auto',
   [string[]]$Keys = @("一、","二、","三、","四、","五、","六、","七、","八、","九、","十、","致谢","参考文献","附录","内容提要","关键词"),
   # 封面判定前缀：默认只留通用词；模板有专门字段（学院/班级/署名等）时用 -CoverPrefix 传进来
-[string[]]$CoverPrefix = @("题目：","姓名：","指导教师：","完成时间：","日期：")
+[string[]]$CoverPrefix = @("题目：","姓名：","指导教师：","完成时间：","日期："),
+  [string]$PidFile = ''
 )
 $ErrorActionPreference = 'Stop'
 
-function Stop-GhostOfficeProcess([string]$name) {
-  # 只收拾没有主窗口的残留实例（脚本崩了留下的僵尸）；有窗口＝你自己正开着文档，绝不代你关
-  # 僵尸＝无主窗口，或窗口标题只是应用壳（"Microsoft Word"/"Word"/"Excel"/"PowerPoint"＝没打开任何文档）。
-  # 真开着文档的窗口标题必带「 - 」，一个不碰。只判空标题不够：被半路杀掉的自动化实例常留一个壳窗口，
-  # 它占住 Office 的单实例语义，让后续 New-Object 挂到超时——2026-12-15 满档名册的假 SKIP 就是这么来的。
-  $g = @(Get-Process $name -ErrorAction SilentlyContinue | Where-Object {
-    [string]::IsNullOrWhiteSpace($_.MainWindowTitle) -or
-    ($_.MainWindowTitle -notmatch ' - ' -and $_.MainWindowTitle -match '^(?i)(Microsoft )?(Word|Excel|PowerPoint)$')
-  })
-  if ($g.Count -gt 0) { [Console]::Error.WriteLine("GHOST_CLEAN=" + $name + " x" + $g.Count); $g | Stop-Process -Force -ErrorAction SilentlyContinue }  # stdout 只留契约数据：诊断走 stderr（2026-12-15 外部评测 P1-3，照 xlsx_recalc.ps1 的收口写法）
-}
+# 套件适配层：微软 Office 与 WPS 在 ProgID／进程名／静默方式／僵尸判据上的差异全收在这里。
+# 原先本脚本自带的 Stop-GhostOfficeProcess 已由它的 Stop-OfficeGhost 接管（判据见适配层头注释）。
+. (Join-Path $PSScriptRoot 'office_suite.ps1')
 
 # 模型常把键包进引号再传数组（实测会把键包进引号再传数组），剥掉，防目录核对静默 miss
 $Keys = @($Keys | ForEach-Object { ("$_") -replace '^[“”"]+', '' -replace '[“”"]+$', '' })
 $CoverPrefix = @($CoverPrefix | ForEach-Object { ("$_") -replace '^[“”"]+', '' -replace '[“”"]+$', '' })
 if (-not (Test-Path -LiteralPath $Path)) { Write-Output "找不到文件: $Path"; exit 2 }
 $abs = (Resolve-Path -LiteralPath $Path).Path
-# 残留 Word 进程会锁文件、也会让 Open 卡住（后加）
-Stop-GhostOfficeProcess WINWORD
+
+$Target = Resolve-OfficeTarget -Role word -App $App
+if (-not $Target) { [Console]::Error.WriteLine('NO_WORD_COM: Word.Application 与 KWPS.Application 都没注册（本机既没微软 Word 也没 WPS 文字）'); exit 4 }
+[Console]::Error.WriteLine('SUITE=' + $Target.Family + ' PROGID=' + $Target.ProgId)
+# 残留实例会锁文件、也会让 Open 卡住；WPS 族这一步只报数不杀（理由见适配层）
+Stop-OfficeGhost -Target $Target
 Start-Sleep -Milliseconds 300
-$w = New-Object -ComObject Word.Application
-$w.Visible = $false
-$w.DisplayAlerts = 0
-$doc = $null
+$w = $null; $doc = $null
 try {
+  # 新起进程的 PID 由适配层写进 -PidFile 回执：调用方超时杀的是本进程时 finally 来不及跑，
+  # 只能靠这份回执按 PID 精确收尾。$started.Quiet 为假说明没能静默（会弹窗，跑完自动关）。
+  $started = New-OfficeApp -Target $Target -PidFile $PidFile
+  $w = $started.App
+  if (-not $started.Quiet) { [Console]::Error.WriteLine('NOTE_NOTQUIET=办公软件可能弹窗，跑完自动关') }
   $doc = $w.Documents.Open($abs, $false, $true, $false)
   $doc.Repaginate()
   $pages = $doc.ComputeStatistics(2)
@@ -109,6 +115,7 @@ try {
 } finally {
   if ($doc -ne $null) { try { $doc.Close($false) } catch {} }
   if ($w -ne $null) { try { $w.Quit() } catch {}; try { [System.Runtime.InteropServices.Marshal]::ReleaseComObject($w) | Out-Null } catch {} }
-  Stop-GhostOfficeProcess WINWORD
+  # 收尾：微软族沿用空标题/壳标题判据；WPS 族只收拾回执里本次新增且无主窗口的 PID
+  Stop-OfficeGhost -Target $Target -PidFile $PidFile
 }
 if ($pages -le 0) { Write-Output "PAGES 读数异常，别据此回填目录"; exit 3 }

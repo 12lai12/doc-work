@@ -12,7 +12,7 @@ r"""doc-work 技能自身的守门：把「这个 skill 该怎么长」变成机
   8. 依赖耦合：脚本 import 的第三方模块名，requirements.txt 里必须有能装上它的包名（照清单装完名册不该红）
   9. 外壳编码：含非 ASCII 的 .ps1 必须带 UTF-8 BOM，否则 Windows 自带的 PowerShell 5.1 直接解析报错
   10. 字节码卫生：技能树内不得残留 __pycache__/ 或 .pyc——12-15 外部验收实测任何脚本 import 即在装出的副本里长 .pyc，安装统计与孤儿清理全失真
-  WARN（不影响退出码）：行数预算 SKILL.md<=140、pitfalls<=90
+  WARN（不影响退出码）：行数预算 SKILL.md<=140、pitfalls<=130（90→130 见判据里 2026-12-16 的注释）
   自用副本跑判据加 --private：跳过 7（发布卫生）、把 2b（项目个案词）降为 WARN——通用性约束只对发布出去的那份有意义
 
 用法：python skill_lint.py [--skill <doc-work 目录>] [--scripts <脚本目录>]
@@ -162,7 +162,10 @@ def main(argv):
     n_scripts = 0
     for f in script_files:
         base = os.path.basename(f)
-        if base in ('docx_helpers.py', 'skill_lint.py'):
+        # 库类文件不参与「计数输出／失败退出」判据：它们被点引用（dot-source / import），
+        # 既不该往 stdout 印契约行，更不该 exit——那点退出会顺手杀掉调用方脚本。
+        # 判据 5（索引登记）照旧管它们：库也必须在 SKILL.md 里看得见。
+        if base in ('docx_helpers.py', 'skill_lint.py', 'office_suite.ps1'):
             continue
         src = open(f, encoding='utf-8', errors='ignore').read()
         n_scripts += 1
@@ -255,8 +258,11 @@ def main(argv):
     n_pit = pit.count(NL) + 1
     if n_sk > 140:
         warns.append('SKILL.md 已 %d 行（预算 140）——先想清楚该删/该进代码，别直接加' % n_sk)
-    if n_pit > 90:
-        warns.append('pitfalls.md 已 %d 行（预算 90）——新坑先过准入判据' % n_pit)
+    # 预算 90→130（2026-12-16 WPS 适配）：这轮新增 6 条坑（pitfalls §12-§17）每条都有实测日期、
+    # 可跑探针与处置，全过准入判据，不是随手记——压行会把「Name 仿冒」「按名误杀常驻实例」这类
+    # 要命的事实压掉。涨预算必须在这里留话，不许悄悄放宽。
+    if n_pit > 130:
+        warns.append('pitfalls.md 已 %d 行（预算 130）——新坑先过准入判据' % n_pit)
 
     print('SCANNED refs=%d templates=%d pitfall_entries=%d scripts=%d indexed=%d' %
           (len(refs), len(tmpl), len(entries), n_scripts, indexed))

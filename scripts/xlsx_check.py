@@ -6,7 +6,7 @@ r"""xlsx_check —— Excel 的断言层（默认不渲图）。
 WARN：文本溢出列宽（显示被截断）、合并单元格过多、usedRange 虚胖（大段空行空列）
 NOTE：数字存成文本（学号/编号属正常）、图表/图片数
 
-用法：python xlsx_check.py IN.xlsx [--no-com] [--tol 1e-9]
+用法：python xlsx_check.py IN.xlsx [--no-com] [--tol 1e-9] [--app auto|Excel.Application|KET.Application|ET.Application]
 退出码：0 无 FAIL；1 有 FAIL；2 用法/输入错
 """
 import sys, os, json, subprocess, tempfile, shutil
@@ -33,18 +33,40 @@ def _ps_shell():
 PS_SHELL = _ps_shell()  # 只有 5.1 的机器别因缺 pwsh 让缓存时效恒 WARN
 
 
-def recalc_copy(path):
-    """让 Excel 真算一遍并存副本；拿不到就返回 (None, 原因)。"""
+def _kill_office_pids(pidfile):
+    """按 ps1 回执精确收拾本次新增 PID。超时杀的是 powershell 本体，ps1 的 finally 来不及跑，
+    只能靠这份回执收尾；只杀回执里记的号，绝不按进程名杀（WPS 同名进程里混着用户自己开的实例）。"""
+    try:
+        with open(pidfile, encoding='ascii', errors='ignore') as f:
+            ids = [int(x) for x in f.read().replace(',', ' ').split() if x.isdigit()]
+    except Exception:
+        return
+    for pid in ids:
+        try:
+            subprocess.run(['taskkill', '/PID', str(pid), '/F'], capture_output=True, timeout=15)
+        except Exception:
+            pass
+
+
+
+def recalc_copy(path, app=None):
+    """让 Excel 真算一遍并存副本；拿不到就返回 (None, 原因)。
+
+    2026-12-16 WPS 适配：-PidFile 透传 ps1 的 PID 回执（超时被杀时靠它收尾），
+    -App 透传给 xlsx_recalc.ps1 选 COM 入口；都不传时 ps1 走 auto，老调用方行为不变。"""
     ps1 = os.path.join(HERE, 'xlsx_recalc.ps1')
     if not os.path.exists(ps1):
         return None, '缺 xlsx_recalc.ps1'
     tmpd = tempfile.mkdtemp(prefix='xlsxrc_')
     out = os.path.join(tmpd, 'recalc.xlsx')
+    pidfile = os.path.join(tmpd, 'office.pids')
+    cmd = [PS_SHELL, '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ps1, '-Path', path, '-Out', out, '-PidFile', pidfile]
+    if app:
+        cmd += ['-App', app]
     try:
-        p = subprocess.run([PS_SHELL, '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ps1, '-Path', path, '-Out', out],
-                           capture_output=True, timeout=300)
+        p = subprocess.run(cmd, capture_output=True, timeout=300)
         txt = (p.stdout or b'').decode('utf-8', 'ignore').strip()
-        # stdout 契约：只取首个以 { 开头的行——诊断信息（GHOST_CLEAN 等）一律走 stderr（缺陷 B，v0.1.4 双侧都收口）
+        # stdout 契约：只取首个以 { 开头的行——诊断信息（SUITE=/GHOST_CLEAN 等）一律走 stderr（缺陷 B，v0.1.4 双侧都收口）
         first = next((ln.strip() for ln in txt.splitlines() if ln.strip().startswith('{')), '')
         if p.returncode != 0 or not first:
             shutil.rmtree(tmpd, ignore_errors=True)
@@ -58,6 +80,7 @@ def recalc_copy(path):
             return None, '重算报 ok 但产物不在盘上（ps1 侧已断言，此处理应到不了）'
         return out, None
     except Exception as e:
+        _kill_office_pids(pidfile)  # 超时/异常：ps1 的 finally 没跑到，按回执补杀
         shutil.rmtree(tmpd, ignore_errors=True)
         return None, '调用失败：' + str(e)[:120]
 
@@ -104,6 +127,7 @@ def main(argv):
         sys.stderr.write('xlsx_check 要的是 .xlsx/.xlsm（.xls 先另存为 .xlsx）\n')
         return 2
     tol = float(argv[argv.index('--tol') + 1]) if '--tol' in argv else 1e-9
+    app = argv[argv.index('--app') + 1] if '--app' in argv else None  # 透传给 xlsx_recalc.ps1；缺省 None=不传，ps1 侧 auto
 
     from xlsx_probe import spec_of
     spec = spec_of(src, detail=True)
@@ -178,7 +202,7 @@ def main(argv):
     elif spec['formulas'] == 0:
         add('NOTE', '缓存时效', '这本没有公式，跳过重算')
     else:
-        tmp, err = recalc_copy(src)
+        tmp, err = recalc_copy(src, app)
         if tmp is None:
             add('WARN', '缓存时效', err or '不可用')
         else:

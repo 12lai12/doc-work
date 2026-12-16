@@ -26,7 +26,7 @@ PDF 是**产出物与读取源**，不是可编辑模板——通用实现（pyp
 1. 读原件三件套：渲原页图 + 抽文本 + 抽内嵌资产；版式规格（色值、栏宽、表格结构、照片位置与尺寸、分区线样式）逐项从**图**上量，文本层只用来核对内容。
 2. 照图重建源 docx（忠实模板：模板没有的不自加）；**内容变更只写进生成器头部的内容源**，版式参数与内容分离。
 3. `python scripts/ooxml_normalize.py 工作.docx --check` 必须 0（手写 pPr/tcPr 必踩定序；表格定宽三条见 `pitfalls.md` §3，跑 `python scripts/verify_format.py` 验「表格溢出版心 张=0」）。
-4. Word COM 一次性内联 `ExportAsFixedFormat(out, 17)` + `ComputeStatistics(2)` 页数断言；没有 Word 就 `soffice --headless --convert-to pdf`（或 `docwk.py render`）导出，页数用 `python -c "import pymupdf; print(len(pymupdf.open('out.pdf')))"` 实测，并在交付说明写清通道；页数超预期进「单页适配循环」。
+4. Word 类 COM（Word.Application 或 KWPS.Application，调用签名实测一致）一次性内联 `ExportAsFixedFormat(out, 17)` + `ComputeStatistics(2)` 页数断言；两侧都没有才 `soffice --headless --convert-to pdf`（或 `docwk.py render`）导出，页数用 `python -c "import pymupdf; print(len(pymupdf.open('out.pdf')))"` 实测，并在交付说明写清通道；页数超预期进「单页适配循环」。
 5. 渲图对照：`pwsh -File scripts/word_pagepng.ps1 -Path 成品.docx -Pages 1 -OutDir <新建目录>`（无 Word 时 `python scripts/docwk.py render 成品.docx --out <新建目录> --pages 1`）渲新版，与原渲图逐项比：照片在不在、信息条/表格有没有溢出右缘、分区线与字号观感。
 6. 交付：格式与原件一致（PDF）；覆盖还是新名听用户；备份链完整可回退。
 - **单页适配循环**：页数 > 预期 → 按档压缩（字号 → 行距 → 段前后距 → 页边距 → 精简措辞），每档重建后重跑第 4 步断言；**最多 3 轮**，不收敛就报版式瓶颈，别无限调参（示例：某件两轮从 2 页收到 1 页；轮数与页数按你的件实测）。
@@ -34,7 +34,7 @@ PDF 是**产出物与读取源**，不是可编辑模板——通用实现（pyp
 - **pdf2docx（首选快路）**：`python scripts/docwk.py pdf2docx 原件.pdf 工作.docx`（等价 `from pdf2docx import Converter; cv.convert(out)`）——单页模板件秒级转出可编辑 docx，照片/信息条/分区线/配色基本原样复刻（具体耗时按你机器实测为准）。转后**必渲图对照**再逐段替换：常见小瑕疵是杂散符号（段末多出的"•"）与段落合并（末两条要点并成一行），逐段替换前先按 `fill_docx` 的合并 run 口径检查目标段是否完整。版式复杂或转换散架时，回落到上面的"照原图重建"六步。库来源见「定位」末行（`pip install` 或 `DOC_WORK_LIBS`，缺库退 3）。
 
 ### C · 只出不改（Office → PDF）
-- 要「跟 Word 一模一样的版式」：Word COM `ExportAsFixedFormat($pdf, 17)`（仅 Windows + 桌面版 Word；体积随件而定，别拿别人的数字当判据）。
+- 要「跟 Word 一模一样的版式」：Word 类 COM `ExportAsFixedFormat($pdf, 17)`（仅 Windows + 桌面版 Word 或 WPS 文字；体积随件而定，别拿别人的数字当判据）。收方用哪套打开，就用哪套出图——`CHANNEL=wps` 与 `CHANNEL=word` 都算真值通道，`kit` / `lo` 是估算。
 - 通用/批量：Kit `convert --input … --output out.pdf`（docx/xlsx/pptx→pdf 都支持），或 `soffice --headless --convert-to pdf --outdir <目录> …`。`python scripts/docwk.py render` 已把这两级封装好并打印 `CHANNEL=`。
 
 ### D · 读结构与书签
@@ -45,7 +45,7 @@ PDF 是**产出物与读取源**，不是可编辑模板——通用实现（pyp
 模板类交付五件套，全部打印成数字：**页数=预期 / 关键词清单全命中（去空白比较）/ 禁用词残留=0 / 图片数=原件数 / 终检渲图已读**。
 
 ## 独有毒点
-- **Word COM 只有 Windows + 桌面版 Word 才有**：探针 `python scripts/docwk.py doctor` 打 `WORD_COM`。不可用（非 Windows，或受限沙箱报 `80080005`）时导出降级 `soffice --headless --convert-to pdf`／Kit `convert`、判版式降级 Kit `render`，并在交付说明照 `CHANNEL=` 写明通道。
+- **Word 类 COM 只有 Windows + 桌面版 Word 或 WPS 才有**：探针 `python scripts/docwk.py doctor` 打 `WORD_COM` 与 `OFFICE`（两侧分别列）。不可用（非 Windows，或受限沙箱报 `80080005`）时导出降级 `soffice --headless --convert-to pdf`／Kit `convert`、判版式降级 Kit `render`，并在交付说明照 `CHANNEL=` 写明通道。
 - pdftotext 类工具换行会拆词，文本断言按"去空白后包含"比较，别按行比对。
 - **`scripts/word_pagepng.ps1` 的退出码本身就是判据**：`-OutDir` 绝对/相对都认，页号支持 `1-3` 区间（Kit 只认逗号列表，脚本内部展开），且**图数不足退出码 3、COM 不可用退出码 4**——不会有「PNG=0 却退出 0」。见到 3 去查渲染通道的 `--output-dir` 与页号；见到 4 就是没有 Word，改走 `python scripts/docwk.py render`。
 - **文本抽取 ≠ 版式**：extract_text 丢栏结构、丢配色、丢图片位置；据此"重写"等于毁模板（历史翻车：v1 直接重排，用户原版式与照片全丢，返工两轮）。模板类必须先走「执行 B」第 1 步。

@@ -37,5 +37,5 @@
 ## 两类模板都要过的收口
 - `python scripts/ooxml_normalize.py 成品.docx --check` = 0（手写过 pPr/rPr/tblPr/tcPr 就必须跑）；
 - `python scripts/verify_format.py 实测.json` 不带期望表也要 FAIL 0（不变式：outline 齐全、定序、括号/标点、图注被引用、PAGE 域唯一）；
-- 目录页码只认实测（**优先 Word COM**；非 Windows 或受限沙箱才用 PDF `/Outlines`）：`toc-from-pdf` → `toc-patch` 回填后，**把交付件再转一次 PDF、再读一次 Outlines，与目录里的数字逐条比**（判据＝逐条对上、无悬空条目；条数随文档而定，按你的件实测）；脚本里没有单独的 toc_verify，比对就靠这次重读；
+- 目录页码只认实测（**优先 Word 类 COM**——`Word.Application` 或 WPS 的 `KWPS.Application`；两侧都没有或受限沙箱才用 PDF `/Outlines`）：`toc-from-pdf` → `toc-patch` 回填后，**把交付件再转一次 PDF、再读一次 Outlines，与目录里的数字逐条比**（判据＝逐条对上、无悬空条目；条数随文档而定，按你的件实测）；脚本里没有单独的 toc_verify，比对就靠这次重读；
 - 交付说明里写清三条已知偏差：PDF 实测 vs Word 实测、渲染器差异（照 `render` 打印的 `CHANNEL=` 写）、模板未规定项取了什么值。

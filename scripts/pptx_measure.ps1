@@ -6,29 +6,39 @@
   实测参考：二十来页的册子秒级量完。TextFrame2.TextRange.BoundHeight 是 PowerPoint
   自己排完版后的真实文字高度，比「渲成 PNG 再肉眼读」便宜两个数量级。
   输出一行 JSON；失败输出 {"error":"..."} 并退出 4（受限沙箱/没装 PowerPoint）。
+
+  2026-12-16 WPS 适配：COM 入口交给 office_suite.ps1 解析——-App auto（缺省）先试
+  PowerPoint.Application，本机没有或被 WPS 顶替时退到 KWPP.Application；走的是哪一侧由 stderr 的
+  SUITE= 行报出。KWPP 写 Visible 直接抛 HRESULT（本机与社区真机同结论），适配层改判
+  WindowState=2，实测置 2 后开文档零可见窗口、BoundHeight 照常可读。收尾不再按进程名收拾
+  POWERPNT，改为只收拾 -PidFile 回执里本次新增且无主窗口的 PID。stdout 仍只有单行 JSON 契约。
 #>
-param([Parameter(Mandatory=$true)][string]$Path, [double]$Tol = 2.0)
+param(
+  [Parameter(Mandatory=$true)][string]$Path,
+  [double]$Tol = 2.0,
+  [ValidateSet('auto', 'PowerPoint.Application', 'KWPP.Application', 'WPP.Application')][string]$App = 'auto',
+  [string]$PidFile = ''
+)
 $ErrorActionPreference = 'Stop'
 
-function Stop-GhostOfficeProcess([string]$name) {
-  # 只收拾没有主窗口的残留实例（脚本崩了留下的僵尸）；有窗口＝你自己正开着文档，绝不代你关
-  # 僵尸＝无主窗口，或窗口标题只是应用壳（"Microsoft Word"/"Word"/"Excel"/"PowerPoint"＝没打开任何文档）。
-  # 真开着文档的窗口标题必带「 - 」，一个不碰。只判空标题不够：被半路杀掉的自动化实例常留一个壳窗口，
-  # 它占住 Office 的单实例语义，让后续 New-Object 挂到超时——2026-12-15 满档名册的假 SKIP 就是这么来的。
-  $g = @(Get-Process $name -ErrorAction SilentlyContinue | Where-Object {
-    [string]::IsNullOrWhiteSpace($_.MainWindowTitle) -or
-    ($_.MainWindowTitle -notmatch ' - ' -and $_.MainWindowTitle -match '^(?i)(Microsoft )?(Word|Excel|PowerPoint)$')
-  })
-  if ($g.Count -gt 0) { [Console]::Error.WriteLine("GHOST_CLEAN=" + $name + " x" + $g.Count); $g | Stop-Process -Force -ErrorAction SilentlyContinue }  # stdout 只留契约数据：诊断走 stderr（2026-12-15 外部评测 P1-3，照 xlsx_recalc.ps1 的收口写法）
-}
+# 套件适配层：原先本脚本自带的 Stop-GhostOfficeProcess 已由它的 Stop-OfficeGhost 接管。
+# 注意坑（PS 5.1）：局部变量不能与受类型约束的参数同名（$app 会被强制转成字符串），COM 对象一律叫 $office。
+. (Join-Path $PSScriptRoot 'office_suite.ps1')
 
 if (-not (Test-Path -LiteralPath $Path)) { Write-Output '{"error":"not found"}'; exit 2 }
-Stop-GhostOfficeProcess POWERPNT
+
+$Target = Resolve-OfficeTarget -Role ppt -App $App
+if (-not $Target) { Write-Output '{"error":"no_ppt_com：PowerPoint.Application 与 KWPP.Application 都没注册（本机既没微软 PowerPoint 也没 WPS 演示）"}'; exit 4 }
+[Console]::Error.WriteLine('SUITE=' + $Target.Family + ' PROGID=' + $Target.ProgId)
+Stop-OfficeGhost -Target $Target
 Start-Sleep -Milliseconds 250
-$app=$null; $pres=$null
+$office=$null; $pres=$null
 try {
-  $app = New-Object -ComObject PowerPoint.Application
-  $pres = $app.Presentations.Open((Resolve-Path -LiteralPath $Path).Path, $true, $false, $false)
+  # 新起进程的 PID 由适配层写进 -PidFile 回执；$started.Quiet 为假说明没能静默（KWPP/PowerPoint 都可能）。
+  $started = New-OfficeApp -Target $Target -PidFile $PidFile
+  $office = $started.App
+  if (-not $started.Quiet) { [Console]::Error.WriteLine('NOTE_NOTQUIET=演示软件窗口会可见，跑完自动关') }
+  $pres = $office.Presentations.Open((Resolve-Path -LiteralPath $Path).Path, $true, $false, $false)
   $W = $pres.PageSetup.SlideWidth; $H = $pres.PageSetup.SlideHeight
   $rows=@(); $over=@(); $offs=@(); $n=0
   foreach ($s in $pres.Slides) {
@@ -47,13 +57,14 @@ try {
   }
   $res = [ordered]@{ slides=$pres.Slides.Count; slideW=[math]::Round($W,1); slideH=[math]::Round($H,1); shapes=$n;
                      overflow=$over; offslide=$offs }
-  $pres.Close(); $app.Quit()
+  $pres.Close(); $office.Quit()
   $res | ConvertTo-Json -Depth 5 -Compress
 } catch {
   Write-Output ('{"error":' + (ConvertTo-Json $_.Exception.Message) + '}')
   exit 4
 } finally {
   if ($pres -ne $null) { try { $pres.Close() } catch {} }
-  if ($app -ne $null) { try { $app.Quit() } catch {}; try { [System.Runtime.InteropServices.Marshal]::ReleaseComObject($app) | Out-Null } catch {} }
-  Stop-GhostOfficeProcess POWERPNT
+  if ($office -ne $null) { try { $office.Quit() } catch {}; try { [System.Runtime.InteropServices.Marshal]::ReleaseComObject($office) | Out-Null } catch {} }
+  # 收尾：微软族沿用老判据；WPS 族只收拾回执里本次新增且无主窗口的 PID，没有回执就什么都不杀
+  Stop-OfficeGhost -Target $Target -PidFile $PidFile
 }

@@ -77,3 +77,39 @@
 - 假绿长相：Excel 一打开数字自动跳对，看着没问题；但发给用 openpyxl/pandas/WPS 预览的人，读到的是 `None` 或**上次算出来的旧数**——两种都"看起来有值"。
 - 探针：`docwk.py xlsx-check IN.xlsx` 的「公式都有缓存值」「重算后错误值」「缓存与重算一致」三项（内部用 Excel COM `CalculateFullRebuild` 真算一遍再对比，不读图；环境相关：仅 Windows＋Excel，无 COM 时此项判据不可用，须向用户声明未重算）。
 - 处置：任何带公式的交付件，最后一步固定 `docwk.py xlsx-recalc 草稿.xlsx 定稿.xlsx`；易变函数（NOW/RAND 等）天然每次不同，已降级为 NOTE。
+
+## 12. WPS 常驻的无窗口实例被按进程名误杀（用户的文档被关掉）
+- 触发面：把微软族那条「按进程名 + 空标题/纯应用壳标题＝僵尸」的判据搬到 WPS 上（进程名是 `wps`/`et`/`wpp`），或进脚本前先 `Get-Process wps | Stop-Process -Force` 清场。
+- 假绿长相：脚本一路绿、`Quit()` 也调了、产物也对，收尾却顺手收拾掉用户正在编辑的文档。2026-12-16 实测：一台同装两套的机器开局就有 6 个**无窗口**的 wps.exe（托盘驻留、云同步、半退会话都是正常实例）——零窗口不等于僵尸。
+- 探针：`pwsh -File scripts/word_measure.ps1 -Path IN.docx -App KWPS.Application -PidFile run.pids`，看 stderr 的 `OFFICE_NEWPID=`／`GHOST_HOLD=`／`GHOST_CLEAN=` 三行——WPS 侧只应收拾本次新增的 PID；出现 `GHOST_HOLD=` 说明没回执、脚本正确地一个都没杀。
+- 处置：收尾一律走 `scripts/office_suite.ps1` 的 `Stop-OfficeGhost`（微软族沿用老判据；WPS 族只收拾回执里本次新增且 `MainWindowHandle==0` 的）。判不出归属时按 WPS 侧处理——误判方向不对称：多留几个僵尸 ≪ 关掉别人的文档。偶尔 `Quit` 后仍残留 `wps`/`wpp`，也只能按本次 PID 回执收。
+
+## 13. 判族与可用性判据：`app.Name` 仿冒、注册链会假阳性
+- 触发面：起完 COM 用 `$app.Name` 含不含 WPS、或 `$app.Build` 是不是 `12.1.` 开头来认套件（社区插件常见兜底写法）；或照社区做法把「ProgID→CLSID→LocalServer32→exe」整条链当健康线（TTNAN/wps-agent-skills、jjchen17/wps-cli 都是这条链），链上任一格查不到就判「这台机器没有可用的办公软件 COM」。
+- 假绿长相：实测三条 `Name` 全废——WPS 上报的是微软的名字（KWPS→`Microsoft Word`、KET→`Microsoft Excel`、KWPP→`Microsoft PowerPoint`）；`Build` 表格侧只给裸构建号（Excel=20625、KET=30321），分不开。另一头，WPS 的 `LocalServer32` 在 HKCR／HKCU／HKLM／WOW6432Node 四个视图里**全都查不到**，而三件套都能正常激活干活——按链判会把能用的机器判成没装。
+- 探针：`python scripts/docwk.py doctor` 看 `OFFICE = 微软侧 … | WPS 侧 …`（这一行是真起一次得出的，不是读注册表猜的）；脚本侧看 stderr 的 `SUITE=` 行。
+- 处置：判族只认 **CLSID 全长比对**（Word=`{000209ff-0000-0000-c000-000000000046}` 与 KWPS=`{000209ff-0000-4b30-a977-d214852036ff}` 前缀相同只差后缀，比前缀必漏；全表见 `references/environment.md`）；整条注册链降级为诊断信息，**可用性判据＝激活成功**。但 CLSID 读得到却是零值 GUID 要单独报 `OFFICE_BROKEN`（WPS 自动更新写坏注册的已知形态，激活报 `80040154`），提示修 WPS 而不是装 Office。
+
+## 14. KWPP 写 `Visible` 直接抛「Unexpected HRESULT」
+- 触发面：对 WPS 演示套用微软那套 `$app.Visible=$false` 静默开局。
+- 假绿长相：setter 抛 `Unexpected HRESULT has been returned from a call to a COM component`，脚本卡在开局那步，看着像「KWPP 根本不可用、溢出只能降级估算」，其实是 setter 不支持。
+- 探针：`pwsh -File scripts/pptx_measure.ps1 -Path IN.pptx -PidFile run.pids`（入口 `docwk.py pptx-check`）——WPS 侧走 `WindowState=2`，不成才打 `NOTE_KWPP_VISIBLE=`。
+- 处置：演示侧改判 `WindowState=2`（实测置 2 后开文档零可见窗口——这修正了社区「演示必须亮窗跑」的结论）；`New-OfficeApp` 返回 `Quiet=$false` 时先告知用户「办公软件会弹一下窗，跑完自动关」再跑。`TextFrame2.TextRange.BoundHeight` 与 `Slide.Export` 在 WPS 上均可用，溢出/出图两条不必降级。
+
+## 15. `.ps1` 丢了 UTF-8 BOM：powershell 5.1 当场读崩
+- 触发面：编辑器按「UTF-8 无 BOM」存 `scripts/*.ps1`，或整段复制粘贴时把 BOM 抹了（12-14 实测过 6 处）。
+- 假绿长相：pwsh 7 侥幸能读，你在这台机器上一切正常；只有 powershell 5.1 的机器（Windows 自带、启动器的兜底壳）按 GBK 解码中文，解析阶段就报错，报的还是一堆与逻辑无关的行号——像脚本坏了，其实是编码。
+- 探针：`python scripts/skill_lint.py` 的 `COUPLED … ps1=N 带BOM=N` 行（判据 9，两数不等＝有裸文件）；单文件量法：文件头三字节应为 `239 187 191`（EF BB BF）。
+- 处置：含非 ASCII 的 `.ps1` 一律带 BOM 落盘，改完必跑 `docwk.py lint`；跨 5.1/pwsh 的脚本另外别用 `Split-Path -LiteralPath … -Extension/-Parent`（5.1 参数集冲突，改用 `[System.IO.Path]::GetExtension()`）。
+
+## 16. 类型约束参数与小写局部变量同名 → COM 对象被静默转成字符串
+- 触发面：脚本参数写成 `[string]$App`，下面又用 `$app = New-Object -ComObject …` 接对象——PowerShell 变量名不区分大小写，而**带类型的参数会保留类型约束**（2026-12-16 实测踩到，排查花了几轮）。
+- 假绿长相：赋值不报错，`$app` 已经是字符串；下一句 `$app.Documents` 得空引用，于是报「COM 起不来／像没装办公软件」，把环境判错，实际是自己把对象转掉了。
+- 探针：`pwsh -NoProfile -Command "function T { param([string]$App) $app = Get-Location; $app.GetType().Name }; T -App x"` —— 打 `String` 就是中招；`scripts/wps_convert_com.ps1` 里接对象的变量一律叫 `$office`，就是这条的修法。
+- 处置：接对象的局部变量不许与任何受类型约束的参数同名（哪怕只差大小写）；被踩过的脚本改名 `$office`/`$started`，别去掉参数类型（参数类型还是入口判据的一部分）。
+
+## 17. WPS 存的 docx 被定序判据误报一片（`w14:textFill`）
+- 触发面：同一份 docx 经 KWPS `SaveAs2` 存一遍再跑定序检查——WPS 会给 `styles.xml` 里每个样式的 `rPr` 补写 `<w14:textFill>`（`word/2010/wordml` 扩展位，位置合法）。
+- 假绿长相：Word 另存的那份报 0 违规，WPS 存过的那份报 238 违规（2026-12-16 实测样本计数，以你的文件重测为准），全部指向 `rPr` 下的 `w14:textFill`；更坏的是老写法的「修复」会把这些合法元素挪到容器末尾，等于把合规标记改坏。
+- 探针：`python scripts/ooxml_normalize.py IN.docx --check` 看 `EXT 扩展命名空间子元素: … w14:textFill xN` 计数行＋「违规容器合计: 0」；同口径的入口是 `python scripts/docwk.py normalize IN.docx --check`。
+- 处置：定序判据只认 `w:`（wordprocessingml）命名空间的子元素，扩展命名空间元素原地保留、不计违规，只打 `EXT` 计数让痕迹看得见（已修，2026-12-16）；见到 EXT 行别当缺陷报给用户。

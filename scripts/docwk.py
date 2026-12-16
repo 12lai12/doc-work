@@ -26,6 +26,9 @@ r"""docwk —— doc-work 的总入口（一个命令代替一串命令）。
   xlsx-spec IN.xlsx [-o spec.json]               盘表：工作表/公式/错误值/图表/列宽/合并
   xlsx-check IN.xlsx [--no-com]                  Excel 断言：错误值/公式缓存/缓存过期/列宽截断（默认不渲图）
   xlsx-recalc IN.xlsx OUT.xlsx                   用 Excel COM 重算并另存（修"公式无缓存/缓存过期"）
+   wps-convert IN [--to pdf|docx|xlsx|pptx|photo] [-o OUT] [--range 1-3]
+                                                  WPS 自有格式与免 COM 的转换通道（2026-12-16 新增）
+
   images REF.docx -o 目录 [--min-px N]           抽图 + 图注对照
   selftest                                       用生成样本验证断言真的会咬人
   lint [--skill 目录] [--scripts 目录] [--private]  技能自身守门（= skill_lint.py；参数原样透传）
@@ -288,26 +291,224 @@ def _png_from_pdf(pdf, outdir, pages, dpi=150):
 
 _CAPS = {}
 
+# ── Office 套件识别（2026-12-16 WPS 适配）────────────────────────────────
+# 旧口径见 references/environment.md：「WPS 顶替 → 按 COM 不可用走降级通道」。
+# 实测推翻它：KWPS/KET/KWPP 覆盖了 render / measure / recalc / 溢出四条通道
+# 所需的全部调用（ExportAsFixedFormat 6 参与 Word 同签名、导出的 PDF 字节数一致；
+# CalculateFullRebuild、TextFrame2.TextRange.BoundHeight 均在）。所以 WPS 提为正式通道，
+# 但两侧不等价，差异集中在 ProgID / 进程名 / 静默方式 / 僵尸判据四处——那四条住在
+# scripts/office_suite.ps1（脚本侧）与本节（入口侧），判据只在這裡定一次。
+MS_PROGIDS = {'word': 'Word.Application', 'excel': 'Excel.Application', 'ppt': 'PowerPoint.Application'}
+# WPS 真实 ProgID 是 KWPS / KET / KWPP。旧文档写的 ET.Application、WPP.Application 在
+# 12.1 上根本没注册（实测）；保留为次选只为兼容更早版本。
+WPS_PROGIDS = {'word': ('KWPS.Application', 'WPS.Application'),
+               'excel': ('KET.Application', 'ET.Application'),
+               'ppt': ('KWPP.Application', 'WPP.Application')}
+# 微软 ProgID 的 CLSID（小写全长）。KWPS 的 CLSID 与 Word 同样以 000209ff 开头，只差后缀，
+# 所以判归属必须比整串——前缀判等会把 WPS 顶替看成真 Word。
+MS_CLSIDS = {'Word.Application': '{000209ff-0000-0000-c000-000000000046}',
+             'Excel.Application': '{00024500-0000-0000-c000-000000000046}',
+             'PowerPoint.Application': '{91493441-5a91-11cf-8700-00aa0060263b}'}
+ZERO_CLSID = '{00000000-0000-0000-0000-000000000000}'
 
-def _has_word_com():
-    """Word COM 是否可用（受限沙箱会禁跨进程 RPC）；同一次进程内只测一次。"""
-    if 'word' in _CAPS:
-        return _CAPS['word']
-    ok = False
+_OFFICE_PS = r"""
+$ErrorActionPreference='Continue'
+@('WINWORD','EXCEL','POWERPNT') | ForEach-Object {
+  @(Get-Process $_ -EA SilentlyContinue | Where-Object { [string]::IsNullOrWhiteSpace($_.MainWindowTitle) -or
+    ($_.MainWindowTitle -notmatch ' - ' -and $_.MainWindowTitle -match '^(?i)(Microsoft )?(Word|Excel|PowerPoint)$') }) |
+  Stop-Process -Force -EA SilentlyContinue }
+# 注：这里刻意不收拾 wps/et/wpp——WPS 常驻多个无窗口的正常实例，按名杀等于关用户的文档
+foreach ($p in 'Word.Application','KWPS.Application','WPS.Application','Excel.Application','KET.Application','ET.Application','PowerPoint.Application','KWPP.Application','WPP.Application') {
+  $clsid = $null
+  foreach ($r in 'Registry::HKEY_CLASSES_ROOT','Registry::HKEY_CURRENT_USER\Software\Classes','Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Classes','Registry::HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Classes') {
+    $v = (Get-ItemProperty "$r\$p\CLSID" -EA SilentlyContinue).'(default)'
+    if ($v) { $clsid = $v.ToLowerInvariant(); break }
+  }
+  if (-not $clsid) { Write-Output ("OFFPROBE|$p|noprogid||") ; continue }
+  try {
+    $o = New-Object -ComObject $p
+    $ver = $o.Version
+    $nm = ''
+    try { $nm = $o.Name } catch {}
+    try { $o.Quit() } catch {}
+    try { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($o) } catch {}
+    $nm = ($nm -replace '[\r\n|]', ' ')
+    Write-Output ("OFFPROBE|$p|$clsid|ok|$ver|$nm")
+  } catch {
+    $m = ($_.Exception.Message -replace '[\r\n|]', ' ')
+    Write-Output ("OFFPROBE|$p|$clsid|fail|$m")
+  }
+}
+"""
+
+
+def _office_probe():
+    r"""一次 PowerShell 起进程探完九个 ProgID 的 CLSID 归属与能否激活（同进程缓存）。
+
+    合并探测比原先 word/excel/ppt 各起一次 pwsh 更省（三个子进程 → 一个），且必须先起
+    再判——可用性以激活为准。理由见 office_suite.ps1 头注释：WPS 的 LocalServer32 在本机
+    四个注册视图里都查不到，但三件套都能正常激活干活；照社区那种「跟完整条注册链」的判据
+    会在这类机器上全员假阳性。链断（CLSID 零值）单独记 broken，那是 WPS 自动更新写坏注册
+    的形态（报 80040154），提示修 WPS 而不是提示装 Office。"""
+    if 'office' in _CAPS:
+        return _CAPS['office']
+    d = {}
     if os.name == 'nt':
         try:
-            # 起进程前先收拾无主窗口的 Word 僵尸（实测积到 6 个时，新起的 COM 实例会挂到超时——
-            # 名册因此偶发「缺能力 word」假 SKIP）。有窗口的一个不碰。
-            rc, out, err = run_capture(PS_HEAD + ['-Command',
-                                        '@(Get-Process WINWORD -EA SilentlyContinue | Where-Object { [string]::IsNullOrWhiteSpace($_.MainWindowTitle) -or ($_.MainWindowTitle -match "^(?i)(Microsoft )?(Word|Excel|PowerPoint)$") }) | Stop-Process -Force; Start-Sleep -Milliseconds 400;'
-                                        + 'try{$w=New-Object -ComObject Word.Application;$v=$w.Version;$w.Quit();'
-                                        '[System.Runtime.InteropServices.Marshal]::ReleaseComObject($w)|Out-Null;'
-                                        'Write-Output ("WORD="+$v)}catch{Write-Output "NOWORD"}'], timeout=90)
-            ok = rc == 0 and 'WORD=' in out
+            rc, out, err = run_capture(PS_HEAD + ['-Command', _OFFICE_PS], timeout=240)
+            for line in (out or '').splitlines():
+                if not line.startswith('OFFPROBE|'):
+                    continue
+                _, pid_, clsid, st, ver, nm = (line.split('|') + ['', '', '', '', '', ''])[:6]
+                d[pid_] = {'clsid': clsid, 'state': st, 'ver': ver, 'name': nm}
         except Exception:
-            ok = False
-    _CAPS['word'] = ok
-    return ok
+            d = {}
+    _CAPS['office'] = d
+    return d
+
+
+def _family_of(progid, info):
+    r"""这个 ProgID 背后是微软还是 WPS——决定脚本用哪套进程名与收尾策略。
+
+    判据顺序只有一条硬路：CLSID 全长比对。实测把另外两条都排除了——
+      * app.Name 在 WPS 上是仿冒的：KWPS 返回 "Microsoft Word"、KET 返回 "Microsoft Excel"、
+        KWPP 返回 "Microsoft PowerPoint"（2026-12-16 本机三件套逐一验过），拿它判族必然判错。
+        社区有插件用「Name 含 WPS 或 Build 以 12.1. 开头」兜底，在这台机器上两者都不成立。
+      * app.Build 不统一：Word=16.0.20625、KWPS=12.1.0.30321，但 Excel=20625、KET=30321——
+        表格侧只剩裸构建号，单看它分不清两侧。Version 主号能分（WPS 报 12.0、微软报 16.0），
+        可 Office 2007 的 Version 也叫 12.0，只能当参考不能定案。
+      * 所以比 CLSID：KWPS={000209ff-0000-4b30-…} 与 Word={000209ff-0000-0000-…} 前缀相同、
+        后缀不同，必须整串比，比前缀会漏。
+
+    实在判不出（CLSID 读不到）时一律按 wps 处理——误判方向不对称：把 WPS 当微软，脚本就会
+    按 WINWORD 那套「按进程名＋窗口标题收拾僵尸」动手，而 WPS 常驻多个无窗口的正常实例，
+    等于替用户关掉正在编辑的文档；反过来把微软当 WPS，最多是留几个僵尸进程。"""
+    if progid not in MS_PROGIDS.values():
+        return 'wps'          # KWPS / KET / KWPP / WPS.Application 这些名字本身就是 WPS 专有
+    c = (info or {}).get('clsid', '')
+    if c == ZERO_CLSID:
+        return 'broken'       # 注册链被写坏（WPS 自动更新的已知形态），激活必失败
+    known = MS_CLSIDS.get(progid)
+    if c and known:
+        return 'ms' if c == known else 'wps'
+    return 'wps'              # 判不出：按保守侧处理，见上
+
+
+def _com_target(role):
+    r"""这个角色该用哪个 COM 入口 → (progid, family, version)；没有则 (None, None, None)。
+
+    缺省微软优先。两个环境变量管这件事：DOC_WORK_SUITE=ms|wps 整族切边（对用户可解释、
+    与市场既有插件的 suite 口径对齐），DOC_WORK_OFFICE_APP=<ProgID> 钉到具体 ProgID
+    （名册要在同一台机器上分别验两条通道，本机就是这么跑的）。"""
+    probe = _office_probe()
+    pin = os.environ.get('DOC_WORK_OFFICE_APP', '').strip()
+    suite = os.environ.get('DOC_WORK_SUITE', '').strip().lower()
+    if pin and pin != 'auto':
+        order = [pin]
+    elif suite == 'wps':
+        order = list(WPS_PROGIDS[role])
+    elif suite == 'ms':
+        order = [MS_PROGIDS[role]]
+    else:
+        order = [MS_PROGIDS[role]] + list(WPS_PROGIDS[role])
+    for progid in order:
+        info = probe.get(progid)
+        if not info or info['state'] != 'ok':
+            continue
+        fam = _family_of(progid, info)
+        if fam == 'broken':
+            continue
+        return progid, fam, info['ver']
+    return None, None, None
+
+
+def _has_com_role(role):
+    """某个角色的 COM 通道在这台机器上到底通不通（同进程只探一次）。"""
+    key = 'com_' + role
+    if key in _CAPS:
+        return _CAPS[key] is not None
+    progid, fam, ver = _com_target(role)
+    _CAPS[key] = progid and (progid, fam, ver) or None
+    return bool(_CAPS[key])
+
+
+# App Paths 取 wps.exe 全路径：WPS 卸载项的 InstallLocation 实测为空，DisplayIcon 只给到上级目录，
+# 而 App Paths\wps.exe 的默认值正是可执行文件全路径（实测，装到非系统盘也在）。
+_APPPATH_KEY = chr(92).join(['SOFTWARE', 'Microsoft', 'Windows', 'CurrentVersion', 'App Paths'])
+
+
+def _wps_app_dir():
+    """WPS 的 office6 目录（里面有 kwpsconvert.exe），拿不到返回 None。"""
+    try:
+        import winreg
+    except ImportError:
+        return None
+    for hive in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+        for exe in ('wps.exe', 'et.exe', 'wpp.exe'):
+            try:
+                k = winreg.OpenKey(hive, _APPPATH_KEY + chr(92) + exe)
+                val = winreg.QueryValueEx(k, None)[0]
+                winreg.CloseKey(k)
+            except OSError:
+                continue
+            if val and os.path.exists(val):
+                return os.path.dirname(val)
+    return None
+
+
+def _wpscli():
+    r"""WPS 自带命令行转换器的入口（2026-12-16 实测）。
+
+    顺序：DOC_WORK_WPSCLI → App Paths\wps.exe 同目录的 kwpsconvert.exe → 常见安装位 glob。
+    两处实测细节：
+      1. 必须走 kwpsconvert.exe。同名功能的 wpscli.exe 直调被「parent process is not signed
+         by ZhuHai Kingsoft」拒（父进程签名校验），换 kwpsconvert 入口才通。
+      2. 装到非系统盘、非默认目录是常态（本机即装在自定义目录，环境变量根全落空），
+         所以 App Paths 这条注册最可靠——WPS 自己写它，且不受安装位置影响。"""
+    if 'wpscli' in _CAPS:
+        return _CAPS['wpscli']
+    exe = None
+    if os.name == 'nt':
+        for p in _env_paths('DOC_WORK_WPSCLI'):
+            if os.path.exists(p):
+                exe = p
+                break
+        if not exe:
+            d = _wps_app_dir()
+            if d:
+                cand = os.path.join(d, 'kwpsconvert.exe')
+                if os.path.exists(cand):
+                    exe = cand
+        if not exe:
+            import glob
+            roots = [os.environ.get('PROGRAMFILES', ''), os.environ.get('PROGRAMFILES(X86)', ''),
+                     os.environ.get('LOCALAPPDATA', ''), os.environ.get('APPDATA', '')]
+            hits = []
+            for r in roots:
+                if not r:
+                    continue
+                hits += glob.glob(os.path.join(r, 'WPS Office', '*', 'office6', 'kwpsconvert.exe'))
+                hits += glob.glob(os.path.join(r, 'Kingsoft', 'WPS Office', '*', 'office6', 'kwpsconvert.exe'))
+            if not hits:
+                try:
+                    import string
+                    for d in [x + ':\\' for x in string.ascii_uppercase if os.path.isdir(x + ':\\')]:
+                        hits += glob.glob(os.path.join(d, 'WPS Office', '*', 'office6', 'kwpsconvert.exe'))
+                except Exception:
+                    pass
+            hits = [h for h in hits if os.path.exists(h)]
+            if hits:
+                exe = sorted(hits)[-1]      # 版本号目录取最新
+    _CAPS['wpscli'] = exe
+    return exe
+
+def _has_word_com():
+    r"""Word 类 COM 通不通——微软 Word 或 WPS 文字（KWPS）任一即可（2026-12-16 WPS 适配）。
+
+    旧写法只认 Word.Application，纯 WPS 机器一律判「缺能力」，render / measure 全退到
+    LibreOffice 估算；受限沙箱禁跨进程 RPC 时两侧会一起失败，那种情况仍该报缺。
+    具体用哪个 ProgID 由 _com_target('word') 定，脚本侧用 -App 接。"""
+    return _has_com_role('word')
 
 
 def _has_module(mod):
@@ -325,6 +526,25 @@ def _has_module(mod):
         sys.path[:] = saved
 
 
+def _side_cap(role, side):
+    r"""某角色的某一族（'ms' / 'wps'）通不通。不受 DOC_WORK_OFFICE_APP 钉选影响——
+    名册要能在同一台机器上分别点名两侧能力（本机两个都装，正是这么验的）。"""
+    key = 'side_' + role + '_' + side
+    if key in _CAPS:
+        return _CAPS[key]
+    probe = _office_probe()
+    cands = MS_PROGIDS[role] if side == 'ms' else WPS_PROGIDS[role]
+    ok = False
+    for progid in ([cands] if isinstance(cands, str) else cands):
+        info = probe.get(progid)
+        if info and info['state'] == 'ok' and _family_of(progid, info) == side:
+            ok = True
+            break
+    _CAPS[key] = ok
+    return ok
+
+
+
 def _cap(name):
     r"""名册 requires.caps 用：某通道/某库在这台机器上到底有没有。
     支持 'a|b' 写法——满足任一即可（例：'kit|pymupdf' 表示有任一把 PDF→PNG 的尺子）。"""
@@ -332,6 +552,20 @@ def _cap(name):
         return any(_cap(x) for x in name.split('|') if x)
     if name in ('word', 'word_com', 'office_com'):
         return _has_word_com()
+    if name in ('kwps', 'wps_word'):
+        return _side_cap('word', 'wps')
+    if name in ('ket', 'wps_excel'):
+        return _side_cap('excel', 'wps')
+    if name in ('kwpp', 'wps_ppt'):
+        return _side_cap('ppt', 'wps')
+    if name in ('ms_word', 'ms_excel', 'ms_ppt'):
+        return _side_cap({'ms_word': 'word', 'ms_excel': 'excel', 'ms_ppt': 'ppt'}[name], 'ms')
+    if name == 'wpscli':
+        return bool(_wpscli())
+    if name == 'wps':
+        # 任一 WPS 侧能力即可（名册里「有 WPS 就该能跑」的格子用它）
+        return any(_cap(x) for x in ('kwps', 'ket', 'kwpp', 'wpscli'))
+
     if name == 'kit':
         return bool(_first(NODE_CANDIDATES) and _first(KIT_CANDIDATES))
     if name in ('soffice', 'libreoffice'):
@@ -370,7 +604,7 @@ _CAP_ROOTS = {'pymupdf': ('pymupdf', 'fitz'), 'rapidocr': ('rapidocr', 'rapidocr
               'python_docx': ('docx',)}
 
 
-COM_CAPS = ('word', 'word_com', 'office_com', 'excel', 'excel_com', 'powerpnt', 'ppt_com')
+COM_CAPS = ('word', 'word_com', 'office_com', 'excel', 'excel_com', 'powerpnt', 'ppt_com', 'kwps', 'wps_word', 'ket', 'wps_excel', 'kwpp', 'wps_ppt', 'wps', 'ms_word', 'ms_excel', 'ms_ppt')
 
 
 def _cap_retry(name):
@@ -615,9 +849,13 @@ def cmd_normalize(argv):
 
 
 def _reap_word_pids(pidfile):
-    r"""Word 渲图超时后的精确收尾（装机实测 P1-3 次生问题）：
-    只收拾本次启动、且无主窗口/仅应用壳窗口的 WINWORD——判据与三个 ps1 的 Stop-GhostOfficeProcess
-    对齐：真开着文档的窗口标题必带「 - 」，一个不碰。回执文件读不到就什么都不杀。"""
+    r"""渲图超时后的精确收尾（装机实测 P1-3 次生问题）：只收拾本次启动、且无主窗口的实例。
+
+    2026-12-16 修两处：
+      1. 老写法 flt 那行末尾多一个逗号，flt 成了元组，下一行字符串拼接必抛 TypeError，
+         而整块被 except Exception: pass 吞掉——「按 PID 精确收尾」从来没真的杀过进程。
+      2. 只查 WINWORD；WPS 侧进程名是 wps/et/wpp。现在按 PID 收，进程名不再重要。
+    有窗口的一个不碰；回执读不到就什么都不杀。"""
     try:
         pids = [x.strip() for x in open(pidfile, encoding='utf-8').read().split(',') if x.strip().isdigit()]
     except OSError:
@@ -628,17 +866,20 @@ def _reap_word_pids(pidfile):
         pass
     if not pids:
         return
-    flt = ("$_.Id -in @(" + ','.join(pids) + ") -and ([string]::IsNullOrWhiteSpace($_.MainWindowTitle) " +
-           "-or ($_.MainWindowTitle -notmatch ' - ' -and $_.MainWindowTitle -match " +
-           "'^(?i)(Microsoft )?(Word|Excel|PowerPoint)$'))"),
+    # 应用壳标题（没打开任何文档）也算僵尸。WPS 的中文窗口名一律以 WPS 开头，不必写死中文名
+    ps = ('$ids=@(' + ','.join(pids) + ');' +
+          '$ws=@(Get-Process -Id $ids -EA SilentlyContinue | Where-Object {' +
+          "[string]::IsNullOrWhiteSpace($_.MainWindowTitle) -or " +
+          "($_.MainWindowTitle -notmatch ' - ' -and $_.MainWindowTitle -match '^\\s*(?i)(Microsoft )?(Word|Excel|PowerPoint|WPS)')" +
+          '});' +
+          'if($ws){$ws|Stop-Process -Force -EA SilentlyContinue;' +
+          '[Console]::Error.WriteLine("REAP_BY_PID="+$ws.Count)}' +
+          'else{[Console]::Error.WriteLine("REAP_BY_PID=0")}')
     try:
-        run_capture(PS_HEAD + ['-Command',
-                    '$ws=@(Get-Process WINWORD -EA SilentlyContinue | Where-Object {' + flt + '});' +
-                    'if($ws){$ws|Stop-Process -Force -EA SilentlyContinue;' +
-                    '[Console]::Error.WriteLine("REAP_BY_PID="+$ws.Count)}else{[Console]::Error.WriteLine("REAP_BY_PID=0")}'],
-                    timeout=60)
+        run_capture(PS_HEAD + ['-Command', ps], timeout=60)
     except Exception:
         pass
+
 
 
 def cmd_render(argv):
@@ -659,38 +900,47 @@ def cmd_render(argv):
     else:
         pages = '1'
     ps1 = os.path.join(HERE, 'word_pagepng.ps1')
+    progid, fam, ver = (None, None, None)
     if os.environ.get('DOCWK_FORCE_KIT') == '1':
-        rc, o, e = 4, '', ''      # 自检/受限沙箱可用：跳过 Word，直接验降级通道
+        rc, o, e = 4, '', ''      # 自检/受限沙箱可用：跳过 Word 类 COM，直接验降级通道
     else:
+        # Word 类 COM：微软 Word 优先，只有 WPS 的机器（或 DOC_WORK_OFFICE_APP 指过去）走 KWPS。
+        # 实测两侧 6 参 ExportAsFixedFormat 同签名、同一文件导出的 PDF 字节数一致，所以 WPS
+        # 不是「凑合能用」，而是并列通道——但口径不同，CHANNEL 必须分开印，别混着报。
+        progid, fam, ver = _com_target('word')
         # 超时收尾归调用方管（装机实测 P1-3）：300s 到点杀的是 powershell，ps1 的 finally 来不及跑，
-        # 遗留的无窗口 WINWORD 下次会被当幽灵收拾——若那是用户自己开着的 Word 就闯祸了。
-        # 现由脚本把本次新起 WINWORD 的 PID 写进回执文件，超时后按 PID 精确收尾，有窗口的一律不碰。
+        # 遗留实例下次会被当幽灵收拾——WPS 侧更危险，它常驻多个无窗口的正常实例，只能按 PID 收。
         pidfile = os.path.join(_scratch_root(), 'docwk_wordpid_%d.txt' % os.getpid())
         try:
-            rc, o, e = run_capture(PS_HEAD + ['-File', ps1, '-Path', src, '-Pages', pages, '-OutDir', out,
-                                      '-PyExe', PY, '-PidFile', pidfile], timeout=300)
+            cmd = PS_HEAD + ['-File', ps1, '-Path', src, '-Pages', pages, '-OutDir', out,
+                             '-PyExe', PY, '-PidFile', pidfile]
+            if progid:
+                cmd += ['-App', progid]
+            rc, o, e = run_capture(cmd, timeout=300)
         except subprocess.TimeoutExpired:
             _reap_word_pids(pidfile)
-            sys.stderr.write('WORD_TIMEOUT=300s：Word 出图超时，已按本次 PID 回执精确收尾（有窗口＝你在用，绝不代关）。'
+            sys.stderr.write('WORD_TIMEOUT=300s：Word 类 COM 出图超时，已按本次 PID 回执精确收尾（有窗口＝你在用，绝不代关）。'
                              '分步耗时见上面 T_OPEN/T_REPAG/T_EXPORT 行；再跑可设 DOCWK_FORCE_KIT=1 直接走降级链。\n')
             rc, o, e = 4, '', ''
         sys.stdout.write(o)
         if e:
-            sys.stderr.write(e)   # 诊断（GHOST_CLEAN / T_* 等）走 stderr，也得让用户看见（外部评测 P1-3）
+            sys.stderr.write(e)   # 诊断（GHOST_CLEAN / SUITE / T_* 等）走 stderr，也得让用户看见（外部评测 P1-3）
         if rc == 0:
-            print('CHANNEL=word')
+            print('CHANNEL=' + ('wps（WPS 文字导出，版式按 WPS 口径；与 Word 可能有分页差，须写进交付说明）'
+                                 if fam == 'wps' else 'word'))
             return 0
     if rc == 3:
         # Word 打开了（word_pagepng 已打 WORD_PAGES=），图数不足≠COM不可用——不许谎报降级
         # （核查过：--pages 1,2 超页时曾谎报 CHANNEL=kit，白跑一趟还红）
-        print('CHANNEL=word（Word 可用但图数不足：对照上面 WORD_PAGES 收敛 --pages，或查光栅化一步（Kit / PyMuPDF））')
+        print('CHANNEL=' + ('wps（WPS 文字可用但图数不足：对照上面 WORD_PAGES 收敛 --pages，或查光栅化一步（Kit / PyMuPDF））'
+              if fam == 'wps' else 'word（Word 可用但图数不足：对照上面 WORD_PAGES 收敛 --pages，或查光栅化一步（Kit / PyMuPDF））'))
         return 3
     if rc == 2:
         return 2
-    # COM 不可用（没装 Office 或沙箱受限）→ 降级通道：Kit 优先，其次系统 LibreOffice + 光栅化
+    # COM 不可用（两侧都没装，或沙箱禁跨进程 RPC）→ 降级通道：Kit 优先，其次系统 LibreOffice + 光栅化
     node, kit, soff = _first(NODE_CANDIDATES), _first(KIT_CANDIDATES), _soffice()
     if not (node and kit) and not soff:
-        print('CHANNEL=none（Word 不可用，且没找到 Kit / LibreOffice——装任一个，见 README 依赖矩阵）')
+        print('CHANNEL=none（Word/KWPS 都不可用，且没找到 Kit / LibreOffice——装任一个，见 README 依赖矩阵）')
         return 4
     tmp = tempfile.mkdtemp(prefix='docwk_')
     pdf = os.path.join(tmp, 'conv.pdf')
@@ -700,7 +950,7 @@ def cmd_render(argv):
             if rc1 == 0 and os.path.exists(pdf):
                 rc2, o2, e2 = run_capture([node, kit, 'render', '--input', pdf, '--output-dir', out, '--pages', pages], timeout=300)
                 sys.stdout.write(o2)
-                print('CHANNEL=kit（Word 不可用，已降级；线宽/灰线与 Word 可能有差，须写进交付说明）')
+                print('CHANNEL=kit（Word/KWPS 不可用，已降级；线宽/灰线与 Word 可能有差，须写进交付说明）')
                 return 0 if rc2 == 0 else 3
             sys.stderr.write(o1 + e1 + '\n')
             print('KIT convert 失败，改试 LibreOffice')
@@ -720,6 +970,9 @@ def cmd_render(argv):
         return rc2
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+
 
 
 def cmd_pdf_render(argv):
@@ -819,41 +1072,16 @@ def cmd_pdf2docx(argv):
 
 
 def _has_excel_com():
-    """Excel COM 是否可用（与 Word 同理探 Excel.Application；同一次进程内只测一次）。名册 excel 格用。"""
-    if 'excel' in _CAPS:
-        return _CAPS['excel']
-    ok = False
-    if os.name == 'nt':
-        try:
-            rc, out, err = run_capture(PS_HEAD + ['-Command',
-                                        '@(Get-Process EXCEL -EA SilentlyContinue | Where-Object { [string]::IsNullOrWhiteSpace($_.MainWindowTitle) -or ($_.MainWindowTitle -match "^(?i)(Microsoft )?(Word|Excel|PowerPoint)$") }) | Stop-Process -Force; Start-Sleep -Milliseconds 400;'
-                                        + 'try{$x=New-Object -ComObject Excel.Application;$v=$x.Version;$x.Quit();'
-                                        '[System.Runtime.InteropServices.Marshal]::ReleaseComObject($x)|Out-Null;'
-                                        'Write-Output ("EXCEL="+$v)}catch{Write-Output "NOEXCEL"}'], timeout=90)
-            ok = rc == 0 and 'EXCEL=' in out
-        except Exception:
-            ok = False
-    _CAPS['excel'] = ok
-    return ok
+    """Excel 类 COM 通不通——微软 Excel 或 WPS 表格（KET）任一即可。名册 excel 格用。"""
+    return _has_com_role('excel')
 
 
 def _has_ppt_com():
-    """PowerPoint COM 是否可用。pptx-check 的溢出/越界两条只认它（名册 powerpnt 格用）。"""
-    if 'ppt' in _CAPS:
-        return _CAPS['ppt']
-    ok = False
-    if os.name == 'nt':
-        try:
-            rc, out, err = run_capture(PS_HEAD + ['-Command',
-                                        '@(Get-Process POWERPNT -EA SilentlyContinue | Where-Object { [string]::IsNullOrWhiteSpace($_.MainWindowTitle) -or ($_.MainWindowTitle -match "^(?i)(Microsoft )?(Word|Excel|PowerPoint)$") }) | Stop-Process -Force; Start-Sleep -Milliseconds 400;'
-                                        + 'try{$p=New-Object -ComObject PowerPoint.Application;$v=$p.Version;$p.Quit();'
-                                        '[System.Runtime.InteropServices.Marshal]::ReleaseComObject($p)|Out-Null;'
-                                        'Write-Output ("PPT="+$v)}catch{Write-Output "NOPPT"}'], timeout=90)
-            ok = rc == 0 and 'PPT=' in out
-        except Exception:
-            ok = False
-    _CAPS['ppt'] = ok
-    return ok
+    r"""PowerPoint 类 COM 通不通——微软 PowerPoint 或 WPS 演示（KWPP）任一即可。
+
+    注意 WPS 侧的 KWPP 不能写 Visible（实测抛 HRESULT），静默只能靠 WindowState=2；
+    这件事由 office_suite.ps1 处理，本函数只管「通不通」。"""
+    return _has_com_role('ppt')
 
 
 def _identity():
@@ -887,6 +1115,95 @@ def _stamp_note(stamp):
                                                    str(st.get('srcHash', ''))[:8],
                                                    str(st.get('materializedAt', ''))[:19])
 
+WPSCLI_MAP = {
+    # (输入类, 目标) → kwpsconvert 子命令。输入类按扩展名归，覆盖 WPS 自有格式：
+    # word2pdf 官方文档明写吃 .docx/.doc/.dot/.rtf/.wps/.wpt（2026-12-16 查 word2pdf --help）
+    ('word', 'pdf'): 'word2pdf',
+    ('excel', 'pdf'): 'excel2pdf',
+    ('ppt', 'pdf'): 'ppt2pdf',
+    ('word', 'photo'): 'word2photo',
+    ('excel', 'photo'): 'excel2photo',
+    ('ppt', 'photo'): 'ppt2photo',
+    ('pdf', 'word'): 'pdf2word',
+    ('pdf', 'excel'): 'pdf2excel',
+    ('pdf', 'ppt'): 'pdf2ppt',
+    ('pdf', 'txt'): 'pdf2txt',
+    ('pdf', 'md'): 'pdf2md',
+    ('pdf', 'ofd'): 'pdf2ofd',
+    ('ofd', 'pdf'): 'ofd2pdf',
+    ('caj', 'pdf'): 'caj2pdf',
+}
+WPS_EXT_CLASS = {'.doc': 'word', '.docx': 'word', '.dot': 'word', '.rtf': 'word', '.wps': 'word', '.wpt': 'word',
+                 '.xls': 'excel', '.xlsx': 'excel', '.et': 'excel',
+                 '.ppt': 'ppt', '.pptx': 'ppt', '.dps': 'ppt', '.dpt': 'ppt',
+                 '.pdf': 'pdf', '.ofd': 'ofd', '.caj': 'caj'}
+# COM 另存的格式码（实测 KWPS SaveAs2(…,16) 出 docx、KET SaveAs(…,51) 出 xlsx、
+# KWPP SaveAs 不传码即按扩展名出 pptx）
+WPS_COM_SAVEAS = {'docx': 16, 'xlsx': 51, 'pptx': None}
+
+
+def cmd_wps_convert(argv):
+    r"""WPS 侧转换：CLI（kwpsconvert）优先，没有再退 COM 另存。2026-12-16 WPS 适配新增。
+
+    两条引擎各有边界，都实测过：
+      * CLI 能吃的输入最广（含 WPS 自有 .wps/.et/.dps 与 OFD/CAJ），且不需要跨进程 COM——
+        受限沙箱里 COM 起不来时它是唯一还能走通的一条。但直调 wpscli.exe 会被
+        「parent process is not signed by ZhuHai Kingsoft」拒，必须走 kwpsconvert.exe 入口。
+      * COM 负责「转成可继续编辑的 office 文档」（.wps→.docx 等），CLI 没有这些子命令。
+        实测 KWPS 按扩展名推断存 .wps、给码 16 存 docx，往返后页数/字数与原件一致。
+    """
+    src = _need(argv[0])
+    to = (argv[argv.index('--to') + 1] if '--to' in argv else '').lower()
+    out = argv[argv.index('-o') + 1] if '-o' in argv else None
+    rng = argv[argv.index('--range') + 1] if '--range' in argv else None
+    ext = os.path.splitext(src)[1].lower()
+    kind = WPS_EXT_CLASS.get(ext)
+    if not kind:
+        sys.stderr.write('不认识的输入类型 %s（支持 doc/docx/dot/rtf/wps/wpt、xls/xlsx/et、ppt/pptx/dps、pdf/ofd/caj）\n' % ext)
+        return 2
+    if not to:
+        to = 'pdf' if kind != 'pdf' else 'word'
+    outdir = os.path.join(_tmp_dir(), 'wps-convert')
+    if out:
+        _mkdir_for_file(os.path.join(out, '_x')) if os.path.isdir(out) or out.endswith(os.sep) else _mkdir_for_file(out)
+    else:
+        out = os.path.join(outdir, os.path.splitext(os.path.basename(src))[0] + '.' + to)
+    sub = WPSCLI_MAP.get((kind, to))
+    cli = _wpscli()
+    if cli and sub:
+        cmd = [cli, sub, src, '-o', out, '--json'] + (['--range', rng] if rng else [])
+        rc, o, e = run_capture(cmd, timeout=300)
+        blob = (o or '') + (e or '')
+        if '"status":"success"' in blob.replace(' ', '') and os.path.exists(out):
+            print('CHANNEL=wps-cli  %s -> %s  out=%s size=%dKB' % (sub, to, out, os.path.getsize(out) // 1024))
+            return 0
+        sys.stderr.write('WPS CLI 转换未成（退码 %s）：%s\n改试 COM 另存。\n' % (rc, blob.strip()[:200]))
+        if kind == 'pdf' or to in ('photo', 'ofd', 'txt', 'md'):
+            return 4      # 这几条 COM 侧没有等价能力，别装成功
+    if to not in WPS_COM_SAVEAS:
+        print('WPS_CONVERT_NONE（本机既没有 kwpsconvert，COM 侧也做不了 %s→%s；装/指到 DOC_WORK_WPSCLI 再试）' % (kind, to))
+        return 4
+    role = {'docx': 'word', 'xlsx': 'excel', 'pptx': 'ppt'}[to]
+    progid, fam, ver = _com_target(role)
+    if not progid:
+        print('WPS_CONVERT_NONE（COM 也不可用：既没装办公软件，或沙箱禁跨进程 RPC）')
+        return 4
+    if fam != 'wps':
+        print('WPS_CONVERT_WARN 本机命中的是微软一侧（%s），转换能做，但这不是 WPS 通道' % progid)
+    script = 'wps_convert_com.ps1'
+    rc, o, e = run_capture(PS_HEAD + ['-File', os.path.join(HERE, script), '-Path', src, '-Out', out,
+                                      '-App', progid, '-Format', str(WPS_COM_SAVEAS[to] if WPS_COM_SAVEAS[to] is not None else -1)],
+                            timeout=300)
+    sys.stdout.write(o)
+    sys.stderr.write(e or '')
+    if rc == 0 and os.path.exists(out):
+        print('CHANNEL=wps-com  %s -> %s  out=%s size=%dKB' % (ext, to, out, os.path.getsize(out) // 1024))
+        return 0
+    print('WPS_CONVERT_FAIL rc=%s（见上面 WPS_ERR 行）' % rc)
+    return 4
+
+
+
 def cmd_doctor(argv):
     """一次性把「这个会话能用哪条通道」测出来——文档说不清，因为沙箱模式每次都可能不同。"""
     import json
@@ -896,21 +1213,19 @@ def cmd_doctor(argv):
     res['kit_cli'] = kit
     res['doc_pylibs'] = libs
     res['soffice'] = soff
-    # Word COM：5 秒级试探，失败即通道受限。收尾只收拾**没有主窗口的僵尸**——
-    # 旧写法无条件杀掉所有 WINWORD，等于替用户关掉他正编辑到一半的 Word 文档；
-    # word_measure.ps1 / pptx_measure.ps1 早有「有窗口＝你在用，绝不代你关」的规矩，此处对齐（顺带： blanket kill 之后紧跟的 COM 起进程常抛 80080005，名册会被误判缺能力）。
-    try:
-        rc, out, err = run_capture(PS_HEAD + ['-Command',
-                                    '$ErrorActionPreference="Stop"; @(Get-Process WINWORD -EA SilentlyContinue | Where-Object { [string]::IsNullOrWhiteSpace($_.MainWindowTitle) -or ($_.MainWindowTitle -match "^(?i)(Microsoft )?(Word|Excel|PowerPoint)$") }) | Stop-Process -Force;'
-                                    'try{$w=New-Object -ComObject Word.Application;$v=$w.Version;$w.Quit();'
-                                    '[System.Runtime.InteropServices.Marshal]::ReleaseComObject($w)|Out-Null;'
-                                    'Write-Output ("WORD="+$v)}catch{Write-Output ("WORDFAIL="+$_.Exception.Message)}'
-                                    'finally{@(Get-Process WINWORD -EA SilentlyContinue | Where-Object { [string]::IsNullOrWhiteSpace($_.MainWindowTitle) -or ($_.MainWindowTitle -match "^(?i)(Microsoft )?(Word|Excel|PowerPoint)$") }) | Stop-Process -Force}'], timeout=120)
-        res['word_com'] = 'ok ' + (out.strip().split('WORD=')[-1] if 'WORD=' in out else 'unknown') if 'WORD=' in out else 'blocked'
-        res['word_detail'] = (out + err).strip()[:120]
-    except Exception as e:
-        res['word_com'] = 'error'
-        res['word_detail'] = str(e)[:120]
+    # Office 套件探测（2026-12-16 WPS 适配）：一次 PowerShell 起进程把微软与 WPS 两侧一起探完。
+    # 旧写法只探 Word.Application，纯 WPS 机器一律 blocked，四条 COM 通道白丢。
+    # 起进程前只收拾微软族的无窗口僵尸——WPS 常驻多个无窗口的正常实例（托盘、云同步），
+    # 按名收拾等于替用户关掉他正在编辑的文档，与 office_suite.ps1 同一条规矩。
+    suite = {}
+    for _role in ('word', 'excel', 'ppt'):
+        suite[_role] = _com_target(_role)
+    res['office_suite'] = suite
+    res['wpscli'] = _wpscli()
+    _p, _f, _v = suite['word']
+    res['word_com'] = ('ok %s %s' % (_f, _v)) if _p else 'blocked'
+    res['word_detail'] = ('progid=' + _p) if _p else '两侧都不可用（未注册或激活失败；受限沙箱会禁跨进程 RPC）'
+
     res['pdf_libs'] = [m for m in ('pymupdf', 'pdf2docx', 'pypdf', 'rapidocr') if _cap(m)]
     # PYLIBS 以前只报库目录、不验库在不在，裸解释器被静默放行到 selftest 才炸（外部评测 P1-4 附带）
     res['py_core'] = {m: bool(_cap(m)) for m in CORE_MODULES + ('pymupdf',)}
@@ -929,12 +1244,27 @@ def cmd_doctor(argv):
     except Exception:
         pol = 'unknown'
     print('SHELL    = %s | 无旁路策略=%s（本技能起子脚本一律自带 -ExecutionPolicy Bypass，Restricted 也放行）' % (PS_SHELL, pol))
-    res['excel_com'] = 'ok' if _cap('excel') else 'blocked'
-    print('EXCEL_COM= ' + res['excel_com'] + ('（xlsx-recalc／缓存过期两条判据靠它）' if res['excel_com'] == 'ok'
-                                             else '（缺 Excel 或沙箱受限：重算与缓存时效不验，selftest 对应项会跳过）'))
-    print('WORD_COM = ' + res['word_com'])
-    res['ppt_com'] = 'ok' if _has_ppt_com() else 'blocked'
-    print('PPT_COM  = ' + res['ppt_com'] + ('（pptx-check 的溢出/越界两条靠它）' if res['ppt_com'] == 'ok' else '（缺 PowerPoint 或沙箱受限：pptx-check 只出结构断言）'))
+    _p, _f, _v = suite['word'] 
+    print('WORD_COM = ' + res['word_com'] + ('（render / word-measure 的版式与页码靠它；走的是 %s 一侧）' % ('微软 Word' if _f == 'ms' else 'WPS 文字')))
+    _px, _fx, _vx = suite['excel']
+    res['excel_com'] = ('ok %s %s' % (_fx, _vx)) if _px else 'blocked'
+    print('EXCEL_COM= ' + res['excel_com'] + ('（xlsx-recalc／缓存过期两条判据靠它）' if _px
+                                             else '（两侧都没装或沙箱受限：重算与缓存时效不验，selftest 对应项会跳过）'))
+    _pp, _fp, _vp = suite['ppt']
+    res['ppt_com'] = ('ok %s %s' % (_fp, _vp)) if _pp else 'blocked'
+    print('PPT_COM  = ' + res['ppt_com'] + ('（pptx-check 的溢出/越界两条靠它）' if _pp
+                                           else '（两侧都没装或沙箱受限：pptx-check 只出结构断言）'))
+    _pr = _office_probe()
+    _ms = sorted(k for k, v in _pr.items() if v['state'] == 'ok' and _family_of(k, v) == 'ms')
+    _wps = sorted(k for k, v in _pr.items() if v['state'] == 'ok' and _family_of(k, v) == 'wps')
+    _bad = sorted(k for k, v in _pr.items() if v['clsid'] == ZERO_CLSID)
+    print('OFFICE   = 微软侧 %s | WPS 侧 %s' % (', '.join(_ms) or '无', ', '.join(_wps) or '无'))
+    if _bad:
+        print('           CLSID 为零值：%s —— COM 注册链被写坏（WPS 自动更新的已知形态，激活报 80040154），修办公软件安装而不是装另一套' % ', '.join(_bad))
+    if not _ms and not _wps:
+        print('           两侧都起不来：没装，或沙箱禁跨进程 RPC（80080005）——见 references/environment.md')
+    print('WPSCLI   = ' + (res['wpscli'] or 'missing（装了 WPS 即有免 COM 的转换通道；判据是注册表 App Paths\\wps.exe 同目录的 kwpsconvert.exe）'))
+
     print('KIT      = ' + ('ok ' + os.path.basename(kit) if (node and kit) else 'missing（DSH 自带；非 DSH 环境可忽略）'))
     print('SOFFICE  = ' + (soff or 'missing（装 LibreOffice 即有通用渲染/导出通道）'))
     _lack = [m for m, v in res['py_core'].items() if not v]
@@ -944,10 +1274,13 @@ def cmd_doctor(argv):
         _cons = '（连带：pymupdf 缺＝Word 不可用时 render 出不了图、pdf/ocr 链退 3）' if 'pymupdf' in _lack else ''
         print('         本解释器缺 %s：跑 docwk.py setup --core 补齐（捆绑解释器初装也缺 pymupdf，补一次即齐）；'               '或走启动器 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/docwk.ps1 <子命令>'               '（捆绑解释器优先，补齐后核心库齐）%s' % (','.join(_lack), _cons))
     print('PDFLIBS  = ' + (', '.join(res['pdf_libs']) or 'none（pymupdf 属核心档：render 出图、pdf/ocr/pdf2docx 都靠它——一键补: docwk.py setup）'))
-    best = 'Word（版式/页码以它为准）' if res['word_com'].startswith('ok') else ('Kit' if (node and kit) else ('LibreOffice' if soff else 'none'))
+    if suite['word'][0]:
+        best = 'Word（版式/页码以它为准）' if suite['word'][1] == 'ms' else 'WPS 文字（版式按 WPS 口径；交付说明要写明与 Word 可能有分页差）'
+    else:
+        best = 'Kit' if (node and kit) else ('LibreOffice' if soff else 'none')
     print('建议通道 = ' + best + ('' if best == 'none' else '（判版式用 render，页码用 toc-from-pdf）'))
     if best == 'none':
-        print('提示：装 LibreOffice 或 Microsoft Word 任一个即可跑渲染类子命令；只读/改写内容不需要它们。')
+        print('提示：装 LibreOffice、Microsoft Office 或 WPS 任一个即可跑渲染类子命令；只读/改写内容不需要它们。')
     return 0
 
 
@@ -1031,6 +1364,18 @@ def cmd_selftest(argv):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def _inject_app(argv, role):
+    r"""没显式给 --app、也没 --no-com 时，按探测结果把 ProgID 递给底层脚本。
+
+    判族只放这一处而不是让各 ps1 自己猜：两侧对「这是不是 WPS」各判各的，
+    收尾策略就会分叉（WPS 只能按 PID 收，微软可按窗口收拾）。2026-12-16 WPS 适配。"""
+    if '--app' in argv or '--no-com' in argv:
+        return argv
+    progid, _fam, _ver = _com_target(role)
+    return argv + (['--app', progid] if progid else [])
+
+
+
 def cmd_xlsx_spec(argv):
     src = _need(argv[0])
     if not src.lower().endswith(('.xlsx', '.xlsm')):
@@ -1044,7 +1389,7 @@ def cmd_xlsx_check(argv):
     if not src.lower().endswith(('.xlsx', '.xlsm')):
         sys.stderr.write('xlsx-check 要的是 .xlsx/.xlsm\n')
         return 2
-    return cmd_pass('xlsx_check.py', argv)
+    return cmd_pass('xlsx_check.py', _inject_app(argv, 'excel'))
 
 
 def cmd_xlsx_recalc(argv):
@@ -1053,8 +1398,11 @@ def cmd_xlsx_recalc(argv):
         return 2
     src = _need(argv[0])
     dst = os.path.abspath(argv[1])  # 缺陷A（2026-12-15 外部验收）：相对路径会被 Excel COM 按它自己的工作目录解析——入口先归一，ps1 内还有双保险
-    rc, out, err = run_capture(PS_HEAD + ['-File', os.path.join(HERE, 'xlsx_recalc.ps1'),
-                                '-Path', src, '-Out', dst], timeout=300)
+    _px, _fx, _vx = _com_target('excel')   # 微软 Excel 优先；只有 WPS 的机器命中 KET.Application
+    cmd = PS_HEAD + ['-File', os.path.join(HERE, 'xlsx_recalc.ps1'), '-Path', src, '-Out', dst]
+    if _px:
+        cmd += ['-App', _px]
+    rc, out, err = run_capture(cmd, timeout=300)
     sys.stdout.write(out)
     sys.stderr.write(err)
     if rc != 0:
@@ -1098,7 +1446,7 @@ def cmd_pptx_check(argv):
     if not src.lower().endswith(('.pptx', '.potx')):
         sys.stderr.write('pptx-check 要的是 .pptx/.potx\n')
         return 2
-    return cmd_pass('pptx_check.py', argv)
+    return cmd_pass('pptx_check.py', _inject_app(argv, 'ppt'))
 
 
 def cmd_pptx_fill(argv):
@@ -1445,7 +1793,7 @@ def cmd_regress(argv):
     return 0
 
 ROUTES = {
-    'spec': cmd_spec, 'check': cmd_check, 'normalize': cmd_normalize, 'render': cmd_render,
+    'spec': cmd_spec, 'check': cmd_check, 'normalize': cmd_normalize, 'render': cmd_render, 'wps-convert': cmd_wps_convert,
     'toc-from-pdf': lambda a: _toc_from_pdf(a),
     'toc-patch': lambda a: cmd_pass('toc_patch.py', a),
     'pdf': lambda a: cmd_pass('pdf_probe.py', a),

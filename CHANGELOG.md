@@ -2,6 +2,65 @@
 
 遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与语义化版本。
 
+## v0.1.12 - 2026-12-16
+
+WPS 适配版：WPS 从「判为不可用」升为正式通道；同时修掉两处会让发布物出假红/假绿的既有缺陷。
+
+### 新增
+
+- **`scripts/office_suite.ps1`（套件适配层）**：把微软 Office 与 WPS 在 ProgID／进程名／静默方式／
+  僵尸判据四处的差异收在一处。归属判定只认 CLSID 全长（KWPS 与 Word 同为 `000209ff` 前缀，
+  比前缀会漏）；判不出时一律按 WPS 的保守侧处理——误判方向不对称，把 WPS 当微软会让脚本
+  按进程名收拾掉用户正在编辑的文档，反过来只是留几个僵尸进程。
+- **WPS 成为 COM 正式通道**：`render` / `word-measure` / `xlsx-recalc` / `pptx-check` 四条线
+  接入适配层，新增 `-App` 参数与 `SUITE=`／`GHOST_HOLD`／`NOTE_NOTQUIET` 诊断行；`CHANNEL=wps`
+  与 `CHANNEL=word` 分列，口径不再混报。
+- **`wps-convert` 子命令 + `scripts/wps_convert_com.ps1`**：WPS 自有格式 `.wps/.et/.dps` 与 OFD/CAJ
+  的转换入口，双引擎——金山自带命令行（免 COM，沙箱禁跨进程 RPC 时仍能走通）与 COM 另存。
+- **结构类判据**（`ooxml_normalize.py`）：`w:pPr` 必须是 `w:p` 的首个元素子节点（错了搬回并计数）；
+  同名属性元素重复只报不删——删除类修复要等消费方引擎点名。
+- 能力名册新增 `kwps` / `ket` / `kwpp` / `wpscli` / `wps` / `ms_word` / `ms_excel` / `ms_ppt`；
+  环境变量 `DOC_WORK_SUITE=ms|wps` 整族切边，`DOC_WORK_OFFICE_APP=<ProgID>` 钉到具体入口。
+- 名册新增 6 格 WPS 通道验证（命令行转换、.wps 往返、钉通道不许谎报、KWPS 量页、KET 重算、
+  KWPP 量溢出），共 26 格。
+- 守门件同步：`skill_lint` 判据 4（脚本须有计数输出／失败退出）跳过 dot-source 库 `office_suite.ps1`
+  并写明理由——库被点引用，既不该往 stdout 印契约行，更不该 `exit`（那点退出会杀掉调用方脚本）；
+  pitfalls 行数预算 90→130，理由写在判据注释里（本轮 6 条新坑均带实测日期与可跑探针，
+  压行会把「按名误杀常驻实例」这类要命事实压掉），不是悄悄放宽。
+
+### 修复
+
+- **定序判据不认命名空间**：只取 localname 比对，把 WPS 写的合法 `w14:textFill`（styles.xml 每个
+  样式的 rPr 都有，实测 238 处）记成违规，并在「修复」时把它们挪到容器末尾——等于把合规标记改坏。
+  现改为只判 `w:` 命名空间子元素，扩展元素原地保留并输出 `EXT` 计数。同一文件用 Word 另存 0 违规、
+  经 WPS 存一遍 238 违规，就是这一条造成的假红。
+- **`_reap_word_pids` 从未生效**：`flt` 赋值行末尾多一个逗号使其成为元组，下一行字符串拼接必抛
+  TypeError，而整块被 `except Exception: pass` 吞掉——「Word 渲图超时按 PID 精确收尾」这条
+  自 v0.1.10 起 promised 的机制实际什么都没杀。现按 PID 收且不依赖进程名（WPS 侧进程名不同）。
+- **WPS 真实 ProgID 更正**：旧文档写「电子表格 `ET.Application`、演示 `WPP.Application`」，实测
+  12.1 上注册的是 `KET.Application` / `KWPP.Application`，那两个名字根本没注册。
+
+### 实测记录（同装两套的 Windows 机器，2026-12-16）
+
+- KWPS 支持 `Documents.Open` 四参、`Repaginate`、`ComputeStatistics(0/2/3)`、`Range.Information(3)`、
+  六参 `ExportAsFixedFormat`（导出 PDF 与 Word 字节数一致）、`SaveAs2` 存 `.doc/.rtf/.wps`；
+  KET 支持 `CalculateFullRebuild` / `SaveAs(51)`；KWPP 支持 `TextFrame2.TextRange.BoundHeight`
+  与 `Slide.Export`，但**写 `Visible` 抛 HRESULT**，静默只能靠 `WindowState=2`（实测置 2 后开文档零可见窗口）。
+- `app.Name` 在 WPS 上是仿冒的（KWPS 返回 "Microsoft Word"），`app.Build` 表格侧只给裸构建号，
+  两者都不能判族；WPS 的 `LocalServer32` 在四个注册视图里都查不到但激活正常，所以可用性只能真起一次验。
+- 一次 KWPS 激活新起 2 个进程，`Quit()` 收掉这两个、用户原有实例无损；`.wps` 往返后页数/字数不变。
+- 金山命令行入口必须用 `kwpsconvert.exe`——直调 `wpscli.exe` 被父进程签名校验拒。
+- 名册 `regress --full` 26 格全绿。
+
+### 未验证（诚实条目）
+
+- 只装 WPS、没装微软 Office 的机器上 `Word.Application` 是否被 WPS 顶替：本机两套都在，验不了；
+  判族按 CLSID 全长兜底，两种情形都覆盖，但仍需一台纯 WPS 机器复核。
+- 复杂中文文档（域、自动目录、题注、文本框、竖排、公式）上 Word 与 WPS 的分页是否一致：
+  本机三个简单样本逐项相同，不足以外推。
+- WPS 个人版／专业版差异、`.wps` 原生输出的格式码、以及自动更新写断 COM 注册（报 80040154）的复现。
+
+
 ## v0.1.11 - 2026-12-16
 
 发布卫生版：技能行为零改动，只清发布物里的作者环境痕迹。
@@ -11,7 +70,7 @@
 - **样本元数据作者字段抹除**：`fixtures/sample-formulas.xlsx` 的 `lastModifiedBy` 此前带生成机上
   Office 账号的真实姓名（打开复存所致），现重置为中性值；单元格内容、公式与缓存值逐字节保持，
   名册判据不受影响。
-- **开发日志措辞中性化**：「本机实测」（5 个文件 8 处）与「作者本机自用版」（1 处）改为「实测」
+- **开发日志措辞中性化**：「实测」（5 个文件 8 处）与「作者环境自用版」（1 处）改为「实测」
   「作者自用版」，去掉绑定作者机器的叙事口吻；语义不变。
 
 ## v0.1.10 - 2026-12-15

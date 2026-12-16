@@ -12,7 +12,7 @@
 ## 渲染/转换三级通道
 `docwk.py render` 已固化顺序，**每次实际走哪条会打印 `CHANNEL=`**：
 
-1. **① Office COM**（Windows 且装了 Microsoft Word/Excel/PowerPoint）→ `CHANNEL=word`，版式真值。
+1. **① Office COM**（Windows 且装了 Microsoft Office 或 WPS）→ 微软侧打 `CHANNEL=word`、WPS 侧打 `CHANNEL=wps`，两侧都算版式真值（2026-12-16 双套件实测，见下「Office COM：微软 Office 与 WPS」节）。
 2. **② LibreOffice Kit**（DSH 桌面端自带的无头渲染库；其他机器可用 `DOC_WORK_KIT_CLI` 指到 kit 的 `cli.js`）→ `CHANNEL=kit`。
 3. **③ 系统 LibreOffice**（`soffice --headless` 转 PDF ＋ PyMuPDF 光栅化）→ `CHANNEL=lo`。
 
@@ -31,36 +31,96 @@
 - Kit 没有 docx→doc（报 unsupported-format）。原件是 .doc 时：先 Kit/LibreOffice 转 docx 干活，**交付时用 Word 另存回 .doc**（见下「支持矩阵」）；只有 Word 也不可用时才交 .docx 并先报用户确认。
 - pdf→txt、pdf→docx 不支持（PDF 转 docx 用 pdf2docx 库，见 `formats/pdf.md` 与下「依赖矩阵」）。
 - **别默认 pandoc 存在**：很多机器没装（探针：`Get-Command pandoc` / `which pandoc`，为空就是没有）。抽文本用 python-docx / pdf_probe.py / openpyxl，别写 pandoc 命令。
-- 要「标题→真实页码」：优先用 Word COM 实测（`Range.Information(3)`，见 `cheatsheet.md` D 节）；Word 不可用时降级为 Kit/LibreOffice 转 PDF 读 `/Outlines`（`toc_from_pdf.py`），不需要截图、不需要 OCR——但**这套页码是降级通道口径，须写进交付说明**。
+- 要「标题→真实页码」：优先用 Office COM 实测（Word 或 WPS 文字的 `Range.Information(3)`，见 `cheatsheet.md` D 节）；两侧 COM 都不可用时降级为 Kit/LibreOffice 转 PDF 读 `/Outlines`（`toc_from_pdf.py`），不需要截图、不需要 OCR——但**这套页码是降级通道口径，须写进交付说明**。
 
 ## 系统 LibreOffice 通道（通道③）
 - 常见安装位置——Win：`%ProgramFiles%\LibreOffice\program\soffice.exe`（32 位装在 `%ProgramFiles(x86)%` 下）；macOS：`/Applications/LibreOffice.app/Contents/MacOS/soffice`；Linux：发行版包名（`apt install libreoffice` / `dnf install libreoffice` / `snap install libreoffice`）后 `soffice` 在 PATH。
 - 一条命令验证存在：`soffice --version`（PowerShell 亦可 `Get-Command soffice`）。不在 PATH 就用 `DOC_WORK_SOFFICE=<soffice 绝对路径>` 指给脚本，脚本顺序为 `DOC_WORK_SOFFICE` → PATH → 各平台常见位置。
 - 命令形态：`soffice --headless --convert-to pdf --outdir <目录> <文件>`；`docwk.py render` 的通道③即「转 PDF ＋ PyMuPDF 逐页光栅化」，打印 `CHANNEL=lo`。
-- **风险与应对**：LibreOffice 的版式/分页与 Word 可能不一致（字体替换、行距、表格断页）。**页码以 Word 为准**；没有 Word 时只能用 `toc-from-pdf` 口径回填，并在交付说明写明「页码来自 LibreOffice 渲染，与 Word 打开可能有 1 页级差异」。首版交付前最好请用户用 Word 打开确认一次页码。
+- **风险与应对**：LibreOffice 的版式/分页与 Word 可能不一致（字体替换、行距、表格断页）。**页码以 Office COM（Word / WPS 文字）为准**；两侧 COM 都没有时只能用 `toc-from-pdf` 口径回填，并在交付说明写明「页码来自 LibreOffice 渲染，与 Word 打开可能有 1 页级差异」。首版交付前最好请用户用 Word 打开确认一次页码。
 - headless 并发要注意同用户 profile 锁：多条转换串行跑，或各自指定独立 `-env:UserInstallation=<目录>`。
 
-## Office COM：Word / Excel / PowerPoint（仅 Windows ＋ 装了 Microsoft Office）
-- **本节点全部只适用于 Windows。**macOS/Linux 无 COM，直接走通道②③；下面的实操纪律在 Windows 上仍然有效。
-- **怎么自己验装的是不是真 Word**（别照抄别人的结论）：先跑 `docwk.py doctor` 看 `WORD_COM`；或 PowerShell 探针：
+## Office COM：微软 Office 与 WPS（仅 Windows）
+
+> **结论更替**：旧版此处写「别拿 WPS 当 Word 用」（把 WPS 顶替判成 COM 不可用），**2026-12-16 实测推翻**——一台同装两套的机器上，WPS 三件套覆盖了版式量测的四条 COM 通道（导 PDF／实测页数与字数／公式重算／文本溢出）。这句话留着是为了留痕，别再照它判环境。
+
+- **本节点全部只适用于 Windows。** macOS/Linux 无 COM，直接走通道②③；下面的实操纪律在 Windows 上仍然有效。
+
+### 装了哪套：判族只认 CLSID 全长，可用性必须真起一次
+- 一条命令看全套：`python scripts/docwk.py doctor` —— `OFFICE = 微软侧 … | WPS 侧 …`（逐 ProgID 真起一次）、`WORD_COM`（连这轮走的是哪一侧一起报）、`WPSCLI` 三行就是本机口径。
+- 手工探针（别照抄别人的结论）：
   ```powershell
-  foreach ($p in 'Word.Application','Excel.Application','PowerPoint.Application') {
-    $v = (Get-ItemProperty "Registry::HKEY_CLASSES_ROOT\$p\CurVersion" -EA SilentlyContinue).'(default)'
-    "$p -> $v" }
-  # 再启动一次实测：
-  $w = New-Object -ComObject Word.Application; $w.Version; $w.Quit()
+  foreach ($p in 'Word.Application','Excel.Application','PowerPoint.Application',
+                  'KWPS.Application','KET.Application','KWPP.Application') {
+    $c = (Get-ItemProperty "Registry::HKEY_CLASSES_ROOT\$p\CLSID" -EA SilentlyContinue).'(default)'
+    "$p -> $c" }
   ```
-  正常应见 `16.0` 一类版本串与 `WINWORD.EXE`。**WPS 的 ProgID 是 `KWPS.Application`（电子表格 `ET.Application`、演示 `WPP.Application`）**：若 CurVersion 指向 WPS 或 `Word.Application` 干脆没注册，那是 WPS 顶替，行为与真 Word 不同（域更新、导出参数不一致），按 COM 不可用走降级通道，别拿 WPS 当 Word 用。
-- **可用时应当验通这几件事**：`Word.Application` 创建＋读 `Version`；只读打开 docx、`ComputeStatistics(2)` 取页数、`ComputeStatistics(0)` 取字数、`ExportAsFixedFormat` 导出 PDF、`SaveAs2(…,0)` 另存 **.doc**；`Excel.Application` 打开 xlsx ＋ `CalculateFullRebuild`；`PowerPoint.Application` 打开 pptx ＋ `Slides.Count`。任一项红就是本机能力缺，记进 doctor 结论，别硬试第二遍。
-- **典型失败不是「没装 Office」，是沙箱/权限受限**：受限沙箱禁命名管道与跨进程 RPC，COM 激活报 `80080005 CO_E_SERVER_EXEC_FAILURE` 或 `0x800A13E9`——那是执行模式问题。受限时按各通道降级（版式→通道②③；页码→PDF `/Outlines`；重算→见 xlsx 节），要 COM 就得放权到不受限的执行模式，不是装软件。
-- 用 COM 的规矩不变：`Visible=$false`、`DisplayAlerts=0`、**只读打开**（`Documents.Open(p,$false,$true)`）、`finally { $w.Quit() }` ＋ `ReleaseComObject`；只 Close 会留进程锁文件。
-- 进入脚本前先 `Get-Process WINWORD -EA SilentlyContinue | Stop-Process -Force`，退出后同样清一次——残留进程会锁文件，也会让 `Documents.Open` 长时间不返回（历史上「打包成 .ps1 就卡住」多半是它）。
-- **耗时量级（示例值，按你的机器实测为准）**：Word 打开＋Repaginate＋取页数＋导 2 页 PDF ≈ 5 秒；Excel 打开＋`CalculateFullRebuild` ≈ 2 秒；PowerPoint 打开＋`Slides.Count` ≈ 3 秒。超 60 秒未返回就杀掉进程重试一次，仍不行改走降级通道。量法：`Measure-Command { … }`。
-- **页数以 Word 为准**：同一份 docx 用 Word 与 Kit/LibreOffice 各量一次页数（差值 1 页很常见，且方向稳定——示例：Word 15 / Kit 16）。回填目录别用降级通道的页数；两路不一致时把差值写进交付说明。
+  WPS 的注册常只写在当前用户视图：HKCR 读不到时再试 `HKCU\Software\Classes`、`HKLM\SOFTWARE\Classes` 与 WOW6432Node 下的同名键（适配层四个视图都走一遍）。
+- **ProgID 名册（2026-12-16 实测）**：WPS 是 `KWPS.Application` / `KET.Application` / `KWPP.Application`。旧文档写的 `ET.Application`、`WPP.Application` 实测根本没注册——写的正是这两个错名；适配层仍把它们列为次选，只为兼容更早版本。
+- **能判族的只有 CLSID 全长比对**（实测）：
+
+  | 角色 | 微软 ProgID → CLSID | WPS ProgID → CLSID |
+  |---|---|---|
+  | 文字 | `Word.Application` → `{000209ff-0000-0000-c000-000000000046}` | `KWPS.Application` → `{000209ff-0000-4b30-a977-d214852036ff}` |
+  | 表格 | `Excel.Application` → `{00024500-0000-0000-c000-000000000046}` | `KET.Application` → `{45540001-5750-5300-4b49-4e47534f4655}` |
+  | 演示 | `PowerPoint.Application` → `{91493441-5a91-11cf-8700-00aa0060263b}` | `KWPP.Application` → `{44720441-94bf-4940-926d-4f38fecf2a48}` |
+
+  Word 与 KWPS 的 CLSID **前缀相同（都以 `000209ff` 开头）、只差后缀**，比前缀必漏，整串比（大小写归一）才算。反向也成立：微软 ProgID 的 CLSID 落在上表第一列＝真微软，不在＝被 WPS 顶替。CLSID 完全读不到时不武断，按 WPS 侧保守处理再靠起进程验证——误判方向不对称：把 WPS 当微软，脚本就会按微软那套进程名收拾僵尸，等于替用户关文档（见 `pitfalls.md`）。
+- **`app.Name` 与 `app.Build` 都不能判族**（实测）：WPS 上 `Name` 是仿冒的——KWPS 返回 `Microsoft Word`、KET 返回 `Microsoft Excel`、KWPP 返回 `Microsoft PowerPoint`；`Build` 两侧格式还不统一（Word=`16.0.20625`、KWPS=`12.1.0.30321`，看着能分，但表格侧只剩裸构建号：Excel=`20625`、KET=`30321`）。`Version` 主号大致能分（本机 KWPS=`12.0`、Word=`16.0`），但不作为判据。
+- **可用性判据＝真起一次。** WPS 的 `LocalServer32` 在 HKCR / HKCU / HKLM / WOW6432Node 四个视图里全都查不到，而 KWPS/KET/KWPP 都能正常激活干活。社区两个项目（TTNAN/wps-agent-skills、jjchen17/wps-cli）都拿「ProgID→CLSID→LocalServer32→exe 存在」整条链当健康线，这类机器上会全员假阳性。本技能把整条链降级为诊断信息，**激活成功才是判据**；CLSID 读得到却是零值 GUID 时另报 `OFFICE_BROKEN`——那是 WPS 自动更新把 COM 注册写坏的形态（激活报 `80040154`），提示修 WPS 安装，不是提示装 Office。
+
+### 两侧差异：集中在四处，适配层判一次
+差异全部收在 `scripts/office_suite.ps1`（`Resolve-OfficeTarget` / `New-OfficeApp` / `Stop-OfficeGhost`），调用方只按返回的 `Family` 分支，不各自猜：
+
+| 差异 | 微软 Office | WPS | 为什么要统一在这儿判 |
+|---|---|---|---|
+| ProgID | `Word/Excel/PowerPoint.Application` | `KWPS/KET/KWPP.Application` | 纯 WPS 机器上老写法把四条 COM 通道全判不可用，只能退 LibreOffice 估算 |
+| 进程名 | `WINWORD` / `EXCEL` / `POWERPNT` | `wps` / `et` / `wpp` | 收尾与按名计数换的不仅是名字，见第 4 行 |
+| 静默方式 | `Visible=$false` 三件套通用 | 文字/表格侧 `Visible` 可用；**演示侧写 `Visible` 直接抛「Unexpected HRESULT」**，改判 `WindowState=2`（置 2 后开文档零可见窗口，实测） | 别把 KWPS/KET 的 `Visible` 一并禁掉，那是白丢静默能力 |
+| 僵尸判据 | 「空标题或纯应用壳标题＝没开文档」可按名收拾 | **常驻多个无窗口实例**（实测开局就有 6 个 wps.exe：托盘驻留、云同步、半退会话都算），只收拾本次新增 PID，无回执一个都不杀 | 照搬微软判据＝替用户关掉他正在编辑的文档 |
+
+- 实测一次 KWPS 激活新起 2 个 PID，`Quit` 只收这两个、用户原有实例无损；但偶尔 `Quit` 后仍残留 `wpp`/`wps` 进程，**收尾必须靠本次 PID 回执**（脚本的 `-PidFile`）。
+- 典型失败也可能不是「没装」而是沙箱受限：受限执行模式禁命名管道与跨进程 RPC，COM 激活报 `80080005 CO_E_SERVER_EXEC_FAILURE` 或 `0x800A13E9`——两侧同病。受限时按各通道降级（版式→②③；页码→PDF `/Outlines`；重算→见 xlsx 节），要 COM 就得放权到不受限的执行模式，不是装软件。
+- 用 COM 的规矩不变：`DisplayAlerts=0`、**只读打开**（`Documents.Open(p,$false,$true)`）、`finally { $office.Quit() }` ＋ `ReleaseComObject`；只 Close 会留进程锁文件。进入脚本前只收拾**微软族**的无窗口残留，WPS 族不按名收拾（见上表第 4 行）。
+
+### 各自可用能力（2026-12-16 逐项实测通过）
+- **KWPS（WPS 文字）**：`Version`、`Visible=$false`、`DisplayAlerts`、`Documents.Open` 四参、`Repaginate`、`ComputeStatistics(2)/(0)/(3)`（页数/字数/字符数）、`Tables`/`Sections`/`InlineShapes`、`Range.Information(3)`、`ExportAsFixedFormat` 六参出 PDF（与 Word 导出的 PDF 字节数一致）、`SaveAs2` 存 `.doc`/`.rtf`/`.wps`。
+- **KET（WPS 表格）**：`Workbooks.Open`、`CalculateFullRebuild`、`Calculate`、`UsedRange`、`SaveAs(51)`。
+- **KWPP（WPS 演示）**：`Presentations.Open` 四参、`WindowState` 读写、`TextFrame2.TextRange.BoundHeight`（溢出检测不必降级）、`Slide.Export` 出 PNG；`Visible` 见差异表第 3 行。
+- **微软 Office**（沿用原结论）：`Word.Application` 创建＋读 `Version`；只读打开 docx、`ComputeStatistics(2)` 取页数、`(0)` 取字数、`ExportAsFixedFormat` 导 PDF、`SaveAs2(…,0)` 另存 **.doc**；`Excel.Application` 打开 xlsx＋`CalculateFullRebuild`；`PowerPoint.Application` 打开 pptx＋`Slides.Count`。任一项红就是本机能力缺，记进 doctor 结论，别硬试第二遍。
+- 入口不变：`docwk.py render` / `word_measure.ps1` / `word_pagepng.ps1` / `xlsx_recalc.ps1` / `pptx_measure.ps1` 都已接适配层，四条量测通道在纯 WPS 机器上同样可用；要指定哪一侧用 `DOC_WORK_SUITE=ms|wps` 或 `DOC_WORK_OFFICE_APP=<ProgID>`（脚本参数侧是 `-App`）。
+- **耗时量级（示例值，按你的机器实测为准）**：Word/KWPS 打开＋`Repaginate`＋取页数＋导 2 页 PDF ≈ 5 秒；表格打开＋`CalculateFullRebuild` ≈ 2 秒；演示打开＋`Slides.Count` ≈ 3 秒。超 60 秒未返回就按本次 PID 收掉重试一次，仍不行改走降级通道。量法：`Measure-Command { … }`。
+
+### 免 COM 的第二条通道：WPS 自带命令行转换器
+- 入口必须是 `office6\kwpsconvert.exe`。**直调同名功能的 `wpscli.exe` 会被「parent process is not signed by ZhuHai Kingsoft」拒**（父进程签名校验），换 kwpsconvert 入口才通（实测）。
+- 子命令（`--help` 实测）：`word2pdf` / `excel2pdf` / `ppt2pdf` / `word2photo` / `pdf2word` / `pdf2excel` / `pdf2ppt` / `pdf2md` / `pdf2txt` / `pdf2ofd` / `ofd2pdf` / `caj2pdf` / `pdfinfo` 等；`word2pdf` 明写吃 `.docx/.doc/.dot/.rtf/.wps/.wpt`，支持 `--range`。
+- 实测：docx→pdf 约 1.07 秒；`pdfinfo` 本地数页得 `page_count=7`，与 Word／KWPS COM 的页数口径一致（示例值，按你的文件与机器重测为准）。
+- 定位安装目录靠注册表 `App Paths\wps.exe` 的默认值（实测：卸载项的 `InstallLocation` 为空、`DisplayIcon` 只给到上级目录，只有 App Paths 给到可执行文件全路径）；也可用 `DOC_WORK_WPSCLI` 直接指到 `kwpsconvert.exe`。
+- 入口：`docwk.py wps-convert IN [--to pdf|docx|xlsx|pptx|photo] [-o OUT]`——CLI 优先、缺则退 COM 另存，成功分别打 `CHANNEL=wps-cli` / `CHANNEL=wps-com`。
+- 官方口径：CLI 文档 https://global-static.wpscdn.com/wpscli/install.md 、开源公告 https://bbs.wps.cn/topic/85730 、产品页 https://www.wps.ai/en-us/wps-ai-features/wps-cli/
+
+### 口径与降级规则
+- **页码与版式以「实际命中的那一侧 Office COM」为准**：`docwk.py render` 走微软打 `CHANNEL=word`、走 WPS 打 `CHANNEL=wps`，两条都算真值通道；Kit／系统 LibreOffice 仍是降级通道（`CHANNEL=kit|lo`）。
+- **`CHANNEL=wps` 的交付说明照这个写法**：「页码/版式取自 WPS 文字（KWPS）口径，与 Microsoft Word 可能存在分页差」。复杂中文文档两侧是否逐页一致**未验**（见下「待验证」），别写成「与 Word 一致」。
+- 口径对照（2026-12-16 实测，三个样本）：同一份 docx 在 Word 与 WPS 上的页数／字数／字符数**逐项相同**；复杂文档未验。不一致时把差值写进交付说明，不追平。
+- **文件侧也要对账（重要，别漏）**：同一份 docx 用 Word 另存 → `docwk.py normalize --check` 报 0 违规；经 KWPS `SaveAs2` 存一遍 → 报 238 违规，全部是 `styles.xml` 里 `rPr` 下的 `w14:textFill`（`word/2010/wordml` 扩展位，位置合法）。已修：定序判据只认 `w:` 命名空间，扩展元素原地保留并输出 `EXT` 计数行。细节与探针见 `formats/word.md`。
+- WPS 自有格式（`.wps`/`.et`/`.dps`）转成可继续编辑的 Office 文档走 `docwk.py wps-convert`（COM 另存；实测给码 16 出 docx，往返后页数/字数与原件一致）；python-docx 一类库仍然读不了这些二进制格式。
+- 要 .doc 交付：Word `SaveAs2($out, 0)` 或 KWPS `SaveAs2` 实测都可以；Kit 依旧做不了 docx→.doc（见上「支持矩阵」）。
+
+### 待验证（下面这些没验过，别当已验）
+- 只装 WPS、没有微软 Office 的机器上 `Word.Application` 是否被 WPS 顶替——两套都装的机器验不出这一种；判族按 CLSID 全长兜底已覆盖两种情形。
+- 复杂中文文档（域、自动目录、题注、文本框、竖排）上 Word 与 WPS 的分页差。
+- WPS 个人版与专业版／政企版的 COM 能力差异。
+- WPS 自动更新把 COM 注册写断的复现（TTNAN 有真机记录：ProgID 键在、CLSID 为零值、激活报 `80040154`）。
+- `.wps` 的原生存盘格式码（只验过 `SaveAs2` 给码 16 出 docx、不给码按扩展名推断）。
+
+### 借鉴来源（照抄结论前先读原帖）
+- TTNAN/wps-agent-skills（MIT）、jjchen17/wps-cli（MIT）、lc2panda/wps-skills（MIT，Windows 侧同样走 PowerShell＋COM）；市场插件 dsh-office（copylee711）、docx-lab-plugin（eljcf）、dsh-plugin-dxpdf。其中 dsh-office 的 `MainWindowHandle==0` 判僵尸思路与「已打开文档留在其所在套件」的语义被本适配层采纳。
+- 以上「实测」都出自 2026-12-16 一台同装 Microsoft Office 16.0.20625 与 WPS 12.1.0.30321 的机器；换版本先复验。字体口径另见金山官方说明 https://www.wps.cn/article/wps-word-ziti-jianrong.html
 
 ## Kit / LibreOffice 支持矩阵
 - `.doc → .docx` ✅、`.docx → .pdf` ✅、`.xlsx → .pdf` ✅、`.pptx → .pdf` ✅；**`.docx → .doc` ❌**（`unsupported-format`）。
-- 所以「原件是 .doc 要交 .doc」时：先转 docx 干活，**交付时用 Word `SaveAs2($out, 0)` 另存回 .doc**；别报「写不出该格式」。
+- 所以「原件是 .doc 要交 .doc」时：先转 docx 干活，**交付时用 Word 或 WPS 文字的 `SaveAs2($out, 0)` 另存回 .doc**（两侧实测都行，2026-12-16）；别报「写不出该格式」。
 - 系统 LibreOffice 反而能做 docx→doc（`--convert-to doc`），但这是「Word 也不可用」时的末路选项：版式有差，交前须报用户确认。
 - Kit 回 `missingFonts:["Courier"]` 一类是噪声（文档里没有该字体），不影响结果。
 - 矩阵是**通道能力**层面的通则；具体到你手上的文件，用 `docwk.py render` / `soffice --convert-to` 各跑一次自证。
@@ -121,7 +181,7 @@
 - 大批量库安装出现在任务现场＝规划失误：提前把依赖矩阵②整包装进 `DOC_WORK_LIBS` 目录（配方见上），大下载不再出现在任务现场。
 
 ## PPT 工具链（选择，不是必装）
-- **必用**：python-pptx（读写结构）；判溢出/越界走 PowerPoint COM（仅 Windows）；渲图走通道②③（pptx→pdf→png）。
+- **必用**：python-pptx（读写结构）；判溢出/越界走演示类 COM——PowerPoint 或 WPS 演示（KWPP，同一适配层，`TextFrame2.TextRange.BoundHeight` 两侧都有；仅 Windows）；渲图走通道②③（pptx→pdf→png）。
 - **可选**：pptx-automizer（Node 库，克隆模板样页、替换文本/表/图/图表）——需自备 Node 并自行安装（见 README 依赖矩阵），不用它也能靠 python-pptx ＋ COM 完成全部任务。借用前先看它自带的 AI 用法说明（如 `AI-INSTRUCTOR.md`），比转述准。
 - **不要装**：`pptx-template`（PyPI，钉死旧版 python-pptx、老 pandas，与 1.x 直接冲突）；Marp/Slidev（产物是 HTML/PDF，不是原生 pptx）。
 
@@ -147,7 +207,7 @@
 - `workdir` 参数指向尚不存在的目录会报 `spawn … ENOENT`（看着像解释器没了，其实是 cwd 不存在）。先建目录再传 workdir。
 - 外层包装已接管 stdout 时别再包一层：`ValueError: I/O operation on closed file`。报告写文件，不 print。
 - 任务中间产物别写死目录名：落到 `<任务目录>`（可设 `DOC_WORK_TMP` 统一指过去），交付后清理。
-- python-docx 写不了 .doc（那是二进制格式）；要 .doc 只能走 Word COM `SaveAs2`。
+- python-docx 写不了 .doc（那是二进制格式）；要 .doc 只能走 Office COM 的 `SaveAs2`（Word 与 WPS 文字实测都行，见上「Office COM：微软 Office 与 WPS」节）。
 - 宿主文件沙箱通常限制在工作区之内，越界写会报 `EPERM`。要纯 ASCII 路径就在**工作区内**建 ASCII 子目录，别往盘根写。
 - 子进程打中文、父进程按 utf-8 硬解可能抛 `UnicodeDecodeError`（Windows 控制台默认 GBK）。拿 bytes 自己试 utf-8 再退 gbk，并给子进程塞 `PYTHONIOENCODING=utf-8`。
 

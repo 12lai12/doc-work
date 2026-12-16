@@ -47,3 +47,9 @@
 | pptx→pdf / pdf→png | LibreOffice Kit 或系统 LibreOffice | `DOC_WORK_KIT_CLI` / `DOC_WORK_SOFFICE` | 已由 `docwk.py pptx-render` 封装 |
 
 **不要用**：`pptx-template`（PyPI，钉死 python-pptx==0.6.6 与 pandas≤0.24，与本技能用的 python-pptx 1.x 冲突）；Marp/Slidev（出 HTML/PDF，不是可编辑 pptx）。
+
+## WPS 演示（KWPP）量溢出与静默（2026-12-16 实测）
+- **溢出判据不必降级**：`TextFrame2.TextRange.BoundHeight` 在 KWPP 上可用、`Slide.Export` 出 PNG 可用、`Presentations.Open` 四参可用——只有 WPS 的机器照旧走 `python scripts/docwk.py pptx-check IN.pptx`（`pptx_measure.ps1` 已接套件适配层，`-App KWPP.Application` 可指定哪一侧）。
+- **`Visible` 写不得**：对 KWPP 写 `Visible` 直接抛「Unexpected HRESULT has been returned from a call to a COM component」；静默改判 `WindowState=2`（实测置 2 后开文档零可见窗口——**修正了社区「演示必须亮窗跑」的结论**）。适配层探到静默失败打 `NOTE_KWPP_VISIBLE=`，此时先告知用户「办公软件会弹一下窗，跑完自己关」再决定跑不跑。
+- **收尾只按本次 PID**：`wpp` 与 `wps` 一样有无窗口的常驻正常实例，不许按进程名收拾（`references/pitfalls.md` §12）；走的是哪侧由 `SUITE=` 行报出，交付说明按那一侧写口径。
+- 判族/ProgID 差异（`KWPP.Application`，旧文档写的 `WPP.Application` 实测未注册）见 `references/environment.md`「Office COM：微软 Office 与 WPS」。

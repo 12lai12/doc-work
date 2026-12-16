@@ -17,17 +17,17 @@ description: 任务涉及 Word/PPT/Excel/PDF 文件（.docx/.pptx/.xlsx/.pdf 等
 
 ## 1. 开工 30 秒：资源路由（强制）
 
-**前置检查（第一次用先跑）**：`python scripts/docwk.py doctor` —— 打印本机可用通道（`TREE`/`STAMP`/`MANIFEST` 自证入口身份 · `SHELL`（本轮起的壳与无旁路执行策略）· `WORD_COM` / `EXCEL_COM` / `PPT_COM` / `KIT` / `SOFFICE` / `PYLIBS`（逐库实测 docx/pptx/openpyxl/pypdf/pymupdf 在不在，缺哪库直接点名并给连带后果）/ `PDFLIBS` / 建议通道），据此决定这轮走 Word 还是降级通道，不必再猜环境；`PDFLIBS=none` 时 `docwk.py setup` 一键补齐（解释器优先用宿主捆绑——除 pymupdf 外核心库皆自带）。
+**前置检查（第一次用先跑）**：`python scripts/docwk.py doctor` —— 打印本机可用通道（`TREE`/`STAMP`/`MANIFEST` 自证入口身份 · `SHELL`（本轮起的壳与无旁路执行策略）· `WORD_COM` / `EXCEL_COM` / `PPT_COM` / `OFFICE`（微软侧与 WPS 侧逐 ProgID 真起一次）/ `WPSCLI` / `KIT` / `SOFFICE` / `PYLIBS`（逐库实测 docx/pptx/openpyxl/pypdf/pymupdf 在不在，缺哪库直接点名并给连带后果）/ `PDFLIBS` / 建议通道），据此决定这轮走哪套 Office COM（微软或 WPS）还是降级通道，不必再猜环境；`PDFLIBS=none` 时 `docwk.py setup` 一键补齐（解释器优先用宿主捆绑——除 pymupdf 外核心库皆自带）。 **Office COM 一侧是双套件**：本机装了 Microsoft Office 或 WPS 任一就算有 COM 通道，纯 WPS 机器**不许判成「没装 Office、只能降级」**（两侧不等价：ProgID／进程名／静默方式／僵尸判据四处差异，判族只认 CLSID 全长）；命中的哪侧由 `CHANNEL=word`／`CHANNEL=wps` 报出，`wps` 也是真值通道之一、但按 WPS 口径，交付说明要写明「页码/版式取自 WPS，与 Word 可能有分页差」——细则见 references/environment.md「Office COM：微软 Office 与 WPS」。
 
 表里给了脚本的，**只准调用，禁止现写等价脚本**。本表不记个案数值（某份稿子的页码/线宽/体积一律进任务档案）。
 
-**总入口（优先用它）**：`python scripts/docwk.py <子命令> …`。Windows 上若 `python` 不在 PATH，用启动器：有 `pwsh` 的机器 `pwsh -File scripts/docwk.ps1 <子命令> …`，只有 5.1 的机器 `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\docwk.ps1 <子命令> …`（客户端 5.1 默认 Restricted，直跑 `.ps1` 会被执行策略拦；v0.1.10 起 `docwk.py` 自起的 `.ps1` 子脚本一律自带 Bypass，壳按 pwsh→powershell→SystemRoot 固定路径兜底）——启动器按 `DOC_WORK_PYTHON` → 宿主捆绑解释器 → PATH 的顺序找；每个子命令都支持 `--help`。两条入口同一个解释器口径（v0.1.7 起）：直跑 `docwk.py` 时若本解释器缺核心库，它按同一候选序（`DOC_WORK_PYTHON` → 宿主捆绑 → PATH）找一个齐库的解释器**重跑一次**并打 `[PY]` 行；一台机器都没有齐库解释器时才原样跑、点名缺哪几库与补法。要固定解释器就设 `DOC_WORK_PYTHON`——它占候选序第一位，重解只会**走向它**（本解释器本来就齐库时不动）。注意：设了它不等于关掉重解，v0.1.8 起这句与实现对齐。 —— 顺序、参数、退出码、渲染通道降级都已固化：`doctor`（开局先测本会话能用哪条通道）/ `spec`（量规格）/ `check`（一条命令打完断言，可加 `--expect spec.json`）/ `render`（三级通道：Office COM → LibreOffice Kit → 系统 LibreOffice；降级会打印 `CHANNEL=`，**降级通道版式有差，必须写进交付说明**）/ `normalize` / `fill` / `pdf` / `pdf-render`（PDF 出整页图）/ `pdf2docx` / `toc-from-pdf` / `toc-patch` / `images` / `selftest` / `lint` / `regress`（名册回归，见 §4 末）/ `quick`（§0 轻档一键）/ `setup`（一键补依赖，--core 补核心档）。触发分层见 §4。下表各行=「该读什么＋该调什么」，具体脚本只是它的内部件。可选环境变量（脚本已实现）：`DOC_WORK_PYTHON`、`DOC_WORK_NODE`、`DOC_WORK_KIT_CLI`、`DOC_WORK_SOFFICE`、`DOC_WORK_LIBS`（PDF 扩展库目录）、`DOC_WORK_FIXTURES`、`DOC_WORK_TMP`（任务中间产物目录）。
+**总入口（优先用它）**：`python scripts/docwk.py <子命令> …`。Windows 上若 `python` 不在 PATH，用启动器：有 `pwsh` 的机器 `pwsh -File scripts/docwk.ps1 <子命令> …`，只有 5.1 的机器 `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\docwk.ps1 <子命令> …`（客户端 5.1 默认 Restricted，直跑 `.ps1` 会被执行策略拦；v0.1.10 起 `docwk.py` 自起的 `.ps1` 子脚本一律自带 Bypass，壳按 pwsh→powershell→SystemRoot 固定路径兜底）——启动器按 `DOC_WORK_PYTHON` → 宿主捆绑解释器 → PATH 的顺序找；每个子命令都支持 `--help`。两条入口同一个解释器口径（v0.1.7 起）：直跑 `docwk.py` 时若本解释器缺核心库，它按同一候选序（`DOC_WORK_PYTHON` → 宿主捆绑 → PATH）找一个齐库的解释器**重跑一次**并打 `[PY]` 行；一台机器都没有齐库解释器时才原样跑、点名缺哪几库与补法。要固定解释器就设 `DOC_WORK_PYTHON`——它占候选序第一位，重解只会**走向它**（本解释器本来就齐库时不动）。注意：设了它不等于关掉重解，v0.1.8 起这句与实现对齐。 —— 顺序、参数、退出码、渲染通道降级都已固化：`doctor`（开局先测本会话能用哪条通道）/ `spec`（量规格）/ `check`（一条命令打完断言，可加 `--expect spec.json`）/ `render`（三级通道：Office COM（微软 Office 或 WPS，实际哪侧打印 `CHANNEL=word`／`CHANNEL=wps`）→ LibreOffice Kit → 系统 LibreOffice；降级会打印 `CHANNEL=`，**降级通道版式有差，必须写进交付说明**）/ `wps-convert`（WPS 自有格式与免 COM 的转换通道：CLI 优先、缺则退 COM 另存）/ `normalize` / `fill` / `pdf` / `pdf-render`（PDF 出整页图）/ `pdf2docx` / `toc-from-pdf` / `toc-patch` / `images` / `selftest` / `lint` / `regress`（名册回归，见 §4 末）/ `quick`（§0 轻档一键）/ `setup`（一键补依赖，--core 补核心档）。触发分层见 §4。下表各行=「该读什么＋该调什么」，具体脚本只是它的内部件。可选环境变量（脚本已实现）：`DOC_WORK_PYTHON`、`DOC_WORK_NODE`、`DOC_WORK_KIT_CLI`、`DOC_WORK_SOFFICE`、`DOC_WORK_LIBS`（PDF 扩展库目录）、`DOC_WORK_FIXTURES`、`DOC_WORK_TMP`（任务中间产物目录）、`DOC_WORK_SUITE`（`ms`/`wps` 整族切 Office 侧）、`DOC_WORK_OFFICE_APP`（钉到某个 ProgID）、`DOC_WORK_WPSCLI`（指到 kwpsconvert.exe）。
 
 | 我要做的事 | 必须先读 | 必须调用 |
 |---|---|---|
 | 量模板/目标文件的规格（含版心宽度、表宽溢出、缩进异常、未识别形态） | references/spec-sheet.md | `docwk.py spec IN.docx -o spec.json` |
 | 填模板 / 逐段改文字 | references/cheatsheet.md 对应节 | `scripts/fill_docx.py IN.docx PACKS.json OUT.docx --packs --dry-run`（顺序固定，`--packs` 在末尾） |
-| 判版式（封面、表格、分页） | references/formats/word.md | `docwk.py render IN.docx --out <任务目录> --pages 1` → `layout_probe.py`；Word COM 不可用时它自己降级并打印 `CHANNEL=kit` 或 `CHANNEL=lo`（线宽/版式有差，须写进交付说明） |
+| 判版式（封面、表格、分页） | references/formats/word.md | `docwk.py render IN.docx --out <任务目录> --pages 1` → `layout_probe.py`；走的是哪侧打印 `CHANNEL=word`／`CHANNEL=wps`（两侧都是真值通道、口径不同），两侧 Office COM 都不可用时才降级并打印 `CHANNEL=kit` 或 `CHANNEL=lo`（线宽/版式有差，须写进交付说明） |
 | 目录页码回填 | references/formats/word.md「目录两遍法」 | `word_measure.ps1` 取实测页 → `docwk.py toc-patch 草稿.docx pages.json 成品.docx` |
 | 手写过 pPr/rPr/tblPr/tcPr | — | `ooxml_normalize.py --check`（必须 0） |
 | 用别人规定的模板写（填空 / 整册生成） | templates/README.md ＋ templates/_spec-template.json | 填空走 `fill_docx.py`；整册走任务目录里的 builder → Kit convert → `toc_from_pdf.py` → `toc_patch.py` |
@@ -40,8 +40,7 @@ description: 任务涉及 Word/PPT/Excel/PDF 文件（.docx/.pptx/.xlsx/.pdf 等
 | PDF 只出不改 | references/formats/pdf.md | 优先宿主自带的官方导出通道（如 `office-export-pdf`）；要 Word 级版式走 Word COM `ExportAsFixedFormat`；两者都没有时系统 LibreOffice `soffice --headless --convert-to pdf` 兜底（版式有差须声明） |
 | 翻车排查 | references/pitfalls.md | — |
 
-**开工三问**（答案写进本次第一句回复）：① 有现成脚本吗（有则禁止现写）？② 有对应 cheat/坑文档吗？③ 都没有才自己写。
-**落位**：一次性生成器与内容源进 `<任务目录>`（宿主自己定，可落到 `DOC_WORK_TMP`）；通用函数才补进 `scripts/` 并在脚本索引登记；任务个案数值进 `<任务档案目录>`（宿主自己的任务产物）。三者互不越界。
+**开工三问**（答案写进本次第一句回复）：① 有现成脚本吗（有则禁止现写）？② 有对应 cheat/坑文档吗？③ 都没有才自己写。 **落位**：一次性生成器与内容源进 `<任务目录>`（宿主自己定，可落到 `DOC_WORK_TMP`）；通用函数才补进 `scripts/` 并在脚本索引登记；任务个案数值进 `<任务档案目录>`（宿主自己的任务产物）。三者互不越界。
 
 ## 2. 骨架：四段 · 三相 · 两把尺
 
@@ -58,8 +57,8 @@ description: 任务涉及 Word/PPT/Excel/PDF 文件（.docx/.pptx/.xlsx/.pdf 等
 
 1. 每个探测/核验脚本必须打印三样：**扫到了什么（计数）／认不出的（unrecognized）／PASS 或 FAIL**；未识别非 0 或 FAIL 即退出非 0（`collect_spec` 的 `unrecognized`、`audit_docx` 的覆盖行、`verify_format` 的 FAIL 合计都是这个样子）。
 2. **渲染类脚本必须断言图数 = 要的页数**；PNG 少一张也是失败，不许当成渲染成功。
-3. 版式真值首选本机 **Word/PowerPoint COM**（Windows 装了 Microsoft Office）；其次 LibreOffice Kit；再次系统 LibreOffice（`CHANNEL=lo`）。**LibreOffice 系（Kit/soffice）直渲 docx 不得作为版式判据**（会给无边框表格补灰线、丢细线）；只能用它时，把 `CHANNEL=` 写进交付说明。
-3b. **PPT 判溢出/越界一律先走 COM 量测**（`pptx-check`，量级参考约 2 秒一册，示例值按你的机器实测为准），渲图只渲被点名的 ≤3 页；逐页 render+读图属禁止项。无 PowerPoint COM（非 Windows 或未装 Office）时该判据失效——如实声明「溢出未经 COM 量测」，别默默出图。
+3. 版式真值首选本机 **Office COM——微软 Word/PowerPoint 或 WPS 文字/演示（KWPS/KWPP）**（Windows 装了任一套即算）；其次 LibreOffice Kit；再次系统 LibreOffice（`CHANNEL=lo`）。`CHANNEL=word` 与 `CHANNEL=wps` 同属真值通道但**口径不同**，走的是 WPS 就要在交付说明写明按 WPS 口径。**LibreOffice 系（Kit/soffice）直渲 docx 不得作为版式判据**（会给无边框表格补灰线、丢细线）；只能用它时，把 `CHANNEL=` 写进交付说明。
+3b. **PPT 判溢出/越界一律先走 COM 量测**（`pptx-check`，量级参考约 2 秒一册，示例值按你的机器实测为准），渲图只渲被点名的 ≤3 页；逐页 render+读图属禁止项。无演示类 COM（非 Windows，或微软与 WPS 两套都没装）时该判据失效——如实声明「溢出未经 COM 量测」，别默默出图；WPS 侧走 `WindowState` 而不是 `Visible`（见 references/environment.md）。
 4. **声明层全绿 ≠ 对**：凡结论涉及线、缩进、表宽、折行、打印效果，必须有一条渲图或结构数值判据兜底。
 5. 结论必须自证：探测脚本同时打印"我扫到几个容器/几张图/几页"，数字对不上就别下结论。
 
@@ -114,13 +113,14 @@ description: 任务涉及 Word/PPT/Excel/PDF 文件（.docx/.pptx/.xlsx/.pdf 等
 
 | 脚本 | 用途 | 失败判据 |
 |---|---|---|
-| **docwk.py** | **总入口**：doctor / quick / spec / check / render / normalize / fill / toc-* / pdf / pdf-render / pdf2docx / ocr / pptx-* / xlsx-* / images / selftest / lint / regress / setup（一键补依赖，转调 setup_pdf.ps1＋setup_probe.py：先探现成库缺才装，默认扩展六库、--core 补核心六包） | 子命令退出码（1 断言红、3 无图或缺库、4 COM 不可用、5 扫描件超范围〔quick〕；setup 三镜像皆败退 1） |
+| **docwk.py** | **总入口**：doctor / quick / spec / check / render / wps-convert / normalize / fill / toc-* / pdf / pdf-render / pdf2docx / ocr / pptx-* / xlsx-* / images / selftest / lint / regress / setup（一键补依赖，转调 setup_pdf.ps1＋setup_probe.py：先探现成库缺才装，默认扩展六库、--core 补核心六包） | 子命令退出码（1 断言红、3 无图或缺库、4 COM 不可用、5 扫描件超范围〔quick〕；setup 三镜像皆败退 1） |
+| office_suite.ps1 ＋ wps_convert_com.ps1 | Office 套件适配层：把微软 Office 与 WPS（KWPS/KET/KWPP）在 ProgID／进程名／静默方式／僵尸判据四处的差异判一次给调用方（`Resolve-OfficeTarget`/`New-OfficeApp`/`Stop-OfficeGhost`，word_pagepng / word_measure / xlsx_recalc / pptx_measure 都点它；归属只按 CLSID 全长、可用性以真起一次为准）；`wps_convert_com.ps1` 用 COM 另存 WPS 自有格式（入口 `wps-convert`） | 无可用 COM 退 4；`WPS_ERR` 行；stderr 打 `SUITE=`/`OFFICE_NEWPID=`/`GHOST_HOLD=`/`GHOST_CLEAN=` |
 | regress_manifest.json ＋ `fixtures/` | 名册：历史翻车样本快照×判据（域×格），`docwk.py regress` 读它跑矩阵；每格可写 `requires.caps` | 红一格退 1；缺能力或缺样本 SKIP 不判红 |
 | fill_docx.py | 按变更包逐段替换（先 `--dry-run`） | 未命中处数、dry-run 改动数 |
 | audit_docx.py | 断言一次打完 + 覆盖行（25 项） | 总失败项 ≠ 0 |
 | verify_format.py | 不变式：大纲/定序/括号/标点/图注引用/PAGE 域/未识别/表宽/缩进 | FAIL 合计 ≠ 0 |
-| word_pagepng.ps1 ＋ pdf2png.py | Word 导出指定页 PNG（仅 Windows＋Word）；PDF→PNG 那一步由 pdf2png.py 干（有 Kit 用 Kit，没 Kit 用 PyMuPDF，版面仍是 Word 定的）；`pdf-render` 也走它 | 图数不足退 3、COM 不可用退 4、缺库退 4 |
-| word_measure.ps1 | Word 实测页数/标题页码/封面折行/列宽（仅 Windows＋Word） | PAGES≤0 退出 3 |
+| word_pagepng.ps1 ＋ pdf2png.py | Word/WPS 文字导出指定页 PNG（`-App auto` 先 Word 后 KWPS；仅 Windows＋任一套件）；PDF→PNG 那一步由 pdf2png.py 干（有 Kit 用 Kit，没 Kit 用 PyMuPDF，版面仍是 Word 定的）；`pdf-render` 也走它 | 图数不足退 3、COM 不可用退 4、缺库退 4 |
+| word_measure.ps1 | Word/WPS 文字实测页数/标题页码/封面折行/列宽（`-App` 选侧；仅 Windows＋任一套件） | PAGES≤0 退出 3 |
 | layout_probe.py | 像素探测：线长/越界/居中/折行（判线端对齐传 `--checks hlines`，hlines 是输出组名） | 与期望不符 |
 | toc_from_pdf.py / toc_patch.py | PDF 书签取页码 / 回填 `__PG__` | 页码差 1 即重取；pages.json 形态不符直接退 2（带 usage，不再抛 traceback） |
 | ooxml_normalize.py | 修 OOXML 子元素定序 | `--check` 违规 ≠ 0 |
@@ -130,10 +130,10 @@ description: 任务涉及 Word/PPT/Excel/PDF 文件（.docx/.pptx/.xlsx/.pdf 等
 | ocr_doc.py | 扫描件 OCR 逐页→pXX.txt＋report.json（rapidocr 离线可用，零下载） | 整册 0 字 FAIL 退 1；缺库退 3；金标格 ocr-golden 在名册 |
 | pptx_probe.py | 盘 PPT：版式/占位符/字体/图片 DPI/每页字数 | 读不到或解析失败 |
 | pptx_check.py | PPT 断言：空占位符/整册手画/溢出/越界/字体/DPI（默认不渲图） | FAIL ≠ 0 |
-| pptx_measure.ps1 | PowerPoint COM 量文字溢出与越界（秒级一册〔示例值〕，替代逐页读图；仅 Windows＋PowerPoint） | 退出 4＝COM 不可用 |
+| pptx_measure.ps1 | PowerPoint/WPS 演示 COM 量文字溢出与越界（`BoundHeight` 两侧都有；KWPP 不支持写 `Visible`，改判 `WindowState=2`；秒级一册〔示例值〕，替代逐页读图；仅 Windows＋任一套件） | 退出 4＝COM 不可用 |
 | pptx_fill.py | 按版式占位符填页（内容包 JSON，超长自动分页） | 未填 >0 |
 | xlsx_probe.py | 盘 Excel：工作表/公式/错误值/图表/列宽/合并 | 读不出或解析失败 |
 | xlsx_check.py | Excel 断言：错误值/公式缓存/缓存过期/列宽截断/打印超宽 | FAIL ≠ 0 |
-| xlsx_recalc.ps1 | Excel COM 重算整本并存副本（判缓存是否旧值的唯一真值来源；相对输出自动归一绝对路径，诊断走 stderr；仅 Windows＋Excel） | 退出 4＝COM 不可用或落点缺失 |
+| xlsx_recalc.ps1 | Excel/WPS 表格 COM 重算整本并存副本（判缓存是否旧值的唯一真值来源；相对输出自动归一绝对路径，诊断走 stderr；仅 Windows＋Excel 或 KET） | 退出 4＝COM 不可用或落点缺失 |
 | 可选外部工具：pptx-automizer | 克隆模板样页并替换文本/表/图/图表（Node 库，需自备 Node 并自行安装，见 README 依赖矩阵；不用它也能靠 python-pptx ＋ COM 完成） | AUTOMIZER_FAIL |
 | skill_lint.py | 本技能自身守门：交叉引用、个案数值、探针字段、脚本自证、字节码卫生 | 违规 ≠ 0 |

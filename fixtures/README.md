@@ -36,7 +36,7 @@ python tools/make_fixtures.py --check       # 只验形态，不改文件
   引擎崩 / 产物是空壳 | 2 页、每页都有文本层（207 / 89 字）；转出 docx 约 36KB（判据下限 10KB）|
 | `sample-report.docx` | thesis-e2e | 整册四连：目录别名瞎猜、混合宽表崩、按页渲图谎报成功、
   越页不诚实退 3 | 封面真下划线（`w:u`）+ TOC 域目录 + 一级标题 5 带 outlineLvl + 表注与表格 +
-  页脚 PAGE 域恰在 1 个部件；Word 实测跨多页，越页渲图退 3 |
+  页脚 PAGE 域恰在 1 个部件；Word 类 COM 实测跨多页，越页渲图退 3 |
 | `heading-style.docx` | heading-style | 标题只带内置 Heading 样式、body 不写 `w:outlineLvl`：`l1` 计数落空而「标题缺 outlineLvl」也是 0，标题规格整段落空却全绿（外部评测 P1-1 的掩护效应） | 样式段 3（Heading 1×2 + Heading 2×1）、body 无 outlineLvl、无章式文本（免得和另一条判据混在一起）；`heading.style_only=3`，正确行为是 WARN + FAIL 合计 0 |
 | `chapter-outline.docx` | chapter-outline | 章式标题（第一章 / 第二章 / **第十章**）没带大纲级别，而 `is_heading` 的「第N章」一支曾因正则多拼右方括号永不匹配、字符集缺「十」，安全网恒 PASS | 3 个章式段全进 `outline_missing`（=3）、`style_only=0`；正确行为是判红退 1 |
 | `order-violation.docx` | normalize-fix | `pPr` 里 `jc` 排在 `spacing` 之前；总入口以前既修不了（`--fix` 不认）也不肯修（缺省被强制成 `--check`） | 2 段乱序 + 1 段正常（防「见段就报」）；`ppr_order_bad=2` |
@@ -49,9 +49,9 @@ python tools/make_fixtures.py --check       # 只验形态，不改文件
 ## requires.caps 的口径
 
 每格的 `requires.caps` 标的是**这台机器跑这格真需要的通道/库**，缺任一项该格就 SKIP（不判红；
-`--strict` 下才把 SKIP 算红）。`word` = Word COM；`kit|pymupdf` 表示两把尺子有一把就够——`render` 的
+`--strict` 下才把 SKIP 算红）。`word` = Word 类 COM（微软 Word 或 WPS 文字，v0.1.12 起两侧任一即算；`kwps`/`ket`/`kwpp` 单指 WPS 侧）；`kit|pymupdf` 表示两把尺子有一把就够——`render` 的
 「Word 导 PDF → 光栅化成 PNG」那一步先试 LibreOffice Kit，没有 Kit 就用 PyMuPDF（`scripts/pdf2png.py`，
-版面仍是 Word 定的）。所以只装 Word 的机器（非 DSH 环境）也能跑 thesis-e2e，
+版面仍是 Word 定的）。所以只装 Word、或只装 WPS 的机器（非 DSH 环境）也能跑 thesis-e2e，
 不必设 `DOC_WORK_NODE` / `DOC_WORK_KIT_CLI`；两者都缺时这格 SKIP 而不是判红。
 `pymupdf` / `pdf2docx` / `rapidocr` / `python_docx` 按命令实际 import 的库标，缺库即 SKIP。
 `python_pptx` 是包名（import 名 `pptx`，两个写法都认）；`powerpnt` = PowerPoint COM，只被 pptx 的溢出/越界两条用到；
