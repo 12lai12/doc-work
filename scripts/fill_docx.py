@@ -117,12 +117,24 @@ def apply_packs(doc, packs, report):
             # 外部评测 P2-2：[{find,replace}] 这类缺 para 键的条目以前在 int(pk["para"]) 上抛裸 KeyError
             report.append(("pack", "缺 para 键", str(pk)[:40]))
             continue
-        i = int(pk["para"])
-        if i >= len(paras):
+        try:
+            i = int(pk["para"])
+        except (TypeError, ValueError):
+            # 第 10 份外部评测 F3：para 填成标题文本（如 '内容提要'）曾在 int() 上抛裸
+            # ValueError traceback——P2-2 收了缺键，没收非数值。现记 report 判红，不裸栈。
+            report.append(("pack", "para 非数值", str(pk.get("para"))[:40]))
+            continue
+        if i < 0 or i >= len(paras):
+            # 负数索引会悄悄命中段落尾部（paras[-1]＝最后一篇），比越界更隐蔽，一并挡
             report.append(("pack", "越界", str(i)))
             continue
         p = paras[i]
         mode = pk.get("mode", "frag")
+        if mode not in ("delete", "full", "insert_after", "frag"):
+            # 第 10 份外部评测 F3：未知 mode（如 'replace'）曾静默落到默认 frag 分支执行，
+            # 用户以为换了整段、实际做的是子串替换——违背「不许静默假绿」，现点名判红。
+            report.append(("pack", "未知 mode", mode[:40]))
+            continue
         old, new = pk.get("old", ""), pk.get("new", "")
         if mode == "delete":
             report.append(("pack", "delete", str(i) + ":" + p.text[:40]))
@@ -146,6 +158,12 @@ def apply_packs(doc, packs, report):
             report.append(("pack", "insert_after", str(i) + ":+1 段"))
             paras = list(doc.paragraphs)
             n += 1
+            continue
+        if old == "":
+            # 第 10 份外部评测 F3：frag 的空 old 是合法子串（"" in text 恒真），str.replace("")
+            # 会把新文本插进每个字符之间——产物已废，旧码却报「APPLY 改动 1 处」退 0。
+            # 整段替换请写 mode:"full"；frag 的 old 必须非空。
+            report.append(("pack", "frag 空 old", str(i) + ":" + new[:24]))
             continue
         if old not in p.text:
             report.append(("pack", "片段不存在", str(i) + ":" + old[:30]))
@@ -215,6 +233,13 @@ def main(argv):
         _n_pk = sum(1 for r in report if r[1] == "缺 para 键")
         if _n_pk:
             bad.append("packs 缺 para 键: %d 条（见 report 行，不算干净交付）" % _n_pk)
+        # 第 10 份外部评测 F3：形态违规逐类点名并入 FAIL 判定——未知 mode / frag 空 old /
+        # para 非数值 / 越界。这些 pack 未执行，新片段自然不见，光靠「新片段未见」会把
+        # 根因埋成二次症状，必须先报根因。
+        for _tag in ("未知 mode", "frag 空 old", "para 非数值", "越界"):
+            _n = sum(1 for r in report if r[1] == _tag)
+            if _n:
+                bad.append("packs %s: %d 条（该 pack 未执行，见 report 行）" % (_tag, _n))
         for pk in (data if isinstance(data, list) else (data.get("packs") or [])):
             if not isinstance(pk, dict):
                 continue

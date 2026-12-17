@@ -35,6 +35,9 @@ $ErrorActionPreference = 'Stop'
 
 # 模型常把键包进引号再传数组（实测会把键包进引号再传数组），剥掉，防目录核对静默 miss
 $Keys = @($Keys | ForEach-Object { ("$_") -replace '^[“”"]+', '' -replace '[“”"]+$', '' })
+# 第 10 份外部评测 F2 连带：`docwk.py word-measure --keys "一、,二、"` 经 pwsh -File 绑定成
+# 单元素数组（逗号原样留在串里），逐字 StartsWith 永不命中——别名 usage 承诺的逗号形态在此拆真。
+$Keys = @($Keys | ForEach-Object { $_ -split ',' } | Where-Object { $_ -ne '' })
 $CoverPrefix = @($CoverPrefix | ForEach-Object { ("$_") -replace '^[“”"]+', '' -replace '[“”"]+$', '' })
 if (-not (Test-Path -LiteralPath $Path)) { Write-Output "找不到文件: $Path"; exit 2 }
 $abs = (Resolve-Path -LiteralPath $Path).Path

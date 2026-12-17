@@ -58,6 +58,17 @@ def decode_title(raw):
         b = bytes.fromhex(hexs.decode())
         if b[:2] == b'\xfe\xff':
             return b[2:].decode('utf-16-be', 'replace')
+        # 第 9 份评测 D3（v0.1.14 证据包核对确认上轮未修）：WPS kwpsconvert 导出的 /Outlines
+        # 标题是**不带 FEFF BOM** 的 UTF-16BE hex，旧码一律 latin-1 → 中文全串乱码（页码仍对）。
+        # 启发两条，任一命中按 UTF-16BE 解：① 存在高字节为 00 的对（CJK+ASCII 混排的 BE 特征，
+        # 「第 1 章」实测形态）；② ≥1/3 的对低字节落在拉丁可显区之外（纯 CJK 低字节近随机）。
+        # 都不满足维持 latin-1（PDF 规范的 PDFDocEncoding 缺省；纯 ASCII 偶长标题由此不误伤）。
+        if len(b) >= 4 and len(b) % 2 == 0:
+            _pairs = [(b[j], b[j + 1]) for j in range(0, len(b), 2)]
+            _ascii_pair = any(hi == 0 for hi, _lo in _pairs)
+            _odd_low = sum(1 for _hi, lo in _pairs if not (0x20 <= lo <= 0x7E))
+            if _ascii_pair or _odd_low * 3 >= len(_pairs):
+                return b.decode('utf-16-be', 'replace')
         return b.decode('latin-1')
     s = raw[1:raw.rfind(b')')]
     s = s.replace(b'\\(', b'(').replace(b'\\)', b')').replace(b'\\\\', b'\\')

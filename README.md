@@ -171,6 +171,7 @@ doc-work/
 | `xlsx-spec` / `xlsx-check` / `xlsx-recalc` | Excel 盘表 → 断言 → 用 COM 真重算一遍另存 |
 | `selftest` / `lint` / `regress` | 自检断言会咬人 / 技能自身守门 / 名册回归 |
 | `setup [--core\|--pdf]` | 一键补依赖：核心六包 / PDF 扩展六库（探针先验现成库，齐即跳过下载） |
+| `sweep [--yes]` | 插件卸载后的清场：dry-run 列材料化副本/心跳/缓存三处，`--yes` 只删戳认主的目录（宿主停用/卸载链实测不回调插件析构，清理靠自己跑这条） |
 
 每个子命令都支持 `--help`。
 

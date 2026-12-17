@@ -408,7 +408,8 @@
      "exit": 0,
      "contains": [
       "CHANNEL=word",
-      "PNG=1/1"
+      "PNG=1/1",
+      "EXPORT_TMP="
      ]
     },
     {
@@ -1097,198 +1098,320 @@
     }
    ]
   },
-  
-   {
-    "id": "toc-from-pdf-both",
-    "tier": "full",
-    "requires": {
-     "caps": [
-      "python_docx"
-     ]
-    },
-    "origin": "2026-12-16 第八份外部评测 P1-1：toc_from_pdf 缺 import os（成功路径必 NameError）、无书签 PDF 对空表 max() 抛 ValueError；本机复算又抓出第三处——旧 dest 解析只认 /Dest，Word/pymupdf 书签走 /A(GoTo) 会让页码全空。此前名册零覆盖该链（thesis-e2e 走 word_measure 绕开），于是带着死代码发了版",
-    "desc": "有书签与无书签两条路都要出契约行：退0页码全映射／退3 NO_OUTLINE，不许 traceback 不许假绿",
-    "steps": [
-     {
-      "cmd": [
-       "toc-from-pdf",
-       "{FIX}/bookmarked.pdf",
-       "{TMP}/p.json"
-      ],
-      "exit": 0,
-      "contains": [
-       "outline items",
-       "页码全映射"
-      ],
-      "not": [
-       "Traceback",
-       "NameError",
-       "ValueError",
-       "PDF_NO_PAGETREE"
-      ],
-      "min_kb": "{TMP}/p.json=0"
-     },
-     {
-      "cmd": [
-       "toc-from-pdf",
-       "{FIX}/resume.pdf",
-       "{TMP}/q.json"
-      ],
-      "exit": 3,
-      "contains": [
-       "NO_OUTLINE"
-      ],
-      "not": [
-       "Traceback",
-       "ValueError"
-      ]
-     }
+  {
+   "id": "toc-from-pdf-both",
+   "tier": "full",
+   "requires": {
+    "caps": [
+     "python_docx"
     ]
    },
-   {
-    "id": "render-kit-forced",
-    "tier": "full",
-    "requires": {
-     "caps": [
-      "kit"
-     ]
+   "origin": "2026-12-16 第八份外部评测 P1-1：toc_from_pdf 缺 import os（成功路径必 NameError）、无书签 PDF 对空表 max() 抛 ValueError；本机复算又抓出第三处——旧 dest 解析只认 /Dest，Word/pymupdf 书签走 /A(GoTo) 会让页码全空。此前名册零覆盖该链（thesis-e2e 走 word_measure 绕开），于是带着死代码发了版",
+   "desc": "有书签与无书签两条路都要出契约行：退0页码全映射／退3 NO_OUTLINE，不许 traceback 不许假绿",
+   "steps": [
+    {
+     "cmd": [
+      "toc-from-pdf",
+      "{FIX}/bookmarked.pdf",
+      "{TMP}/p.json"
+     ],
+     "exit": 0,
+     "contains": [
+      "outline items",
+      "页码全映射"
+     ],
+     "not": [
+      "Traceback",
+      "NameError",
+      "ValueError",
+      "PDF_NO_PAGETREE"
+     ],
+     "min_kb": "{TMP}/p.json=0"
     },
-    "origin": "2026-12-16 第八份外部评测 P1-2：入口先 makedirs(out) 再把已存在目录交给 kit render，kit 自 mkdir 报 EEXIST 且 stderr 被丢弃——没装 Office 的机器（降级链存在的意义）一张图都出不来；名册相关格 caps 写「kit|pymupdf」或条件，装了 Word 的机器永远走不到 kit 腿。本格把降级通道单独钉死，caps 硬写 kit",
-    "desc": "强制走 Kit：真出图、图数达标、CHANNEL 只在成功时打，失败必须带原因行",
-    "steps": [
-     {
-      "cmd": [
-       "render",
-       "{FIX}/sample-report.docx",
-       "--out",
-       "{TMP}/rk",
-       "--pages",
-       "1"
-      ],
-      "env": {
-       "DOCWK_FORCE_KIT": "1"
-      },
-      "exit": 0,
-      "contains": [
-       "CHANNEL=kit",
-       "PNG=1/1"
-      ],
-      "not": [
-       "EEXIST",
-       "Traceback",
-       "CHANNEL=none"
-      ],
-      "min_kb": "{TMP}/rk/page-0001.png=10"
-     }
+    {
+     "cmd": [
+      "toc-from-pdf",
+      "{FIX}/resume.pdf",
+      "{TMP}/q.json"
+     ],
+     "exit": 3,
+     "contains": [
+      "NO_OUTLINE"
+     ],
+     "not": [
+      "Traceback",
+      "ValueError"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "render-kit-forced",
+   "tier": "full",
+   "requires": {
+    "caps": [
+     "kit"
     ]
    },
-   {
-    "id": "wps-channel-label",
-    "tier": "full",
-    "requires": {
-     "caps": [
-      "word",
-      "kwps"
-     ]
-    },
-    "origin": "2026-12-16 第八份外部评测 P1-3：wps-convert 命中微软一侧时先 WPS_CONVERT_WARN 再照打 CHANNEL=wps-com，自相矛盾且这行最容易被抄进交付说明——Word 口径的版式真值被挂到 WPS 名下，两侧分页差就被藏进标签里。两侧都有 COM 的机器才能验，缺任一侧 SKIP",
-    "desc": "分列口径不许串标：ms 命中打 ms-com，wps 命中打 wps-com",
-    "steps": [
-     {
-      "cmd": [
-       "wps-convert",
-       "{FIX}/sample-report.docx",
-       "--to",
-       "docx",
-       "-o",
-       "{TMP}/a.docx"
-      ],
-      "env": {
-       "DOC_WORK_SUITE": "ms"
-      },
-      "exit": 0,
-      "contains": [
-       "CHANNEL=ms-com"
-      ],
-      "not": [
-       "CHANNEL=wps-com",
-       "Traceback"
-      ],
-      "min_kb": "{TMP}/a.docx=10"
+   "origin": "2026-12-16 第八份外部评测 P1-2：入口先 makedirs(out) 再把已存在目录交给 kit render，kit 自 mkdir 报 EEXIST 且 stderr 被丢弃——没装 Office 的机器（降级链存在的意义）一张图都出不来；名册相关格 caps 写「kit|pymupdf」或条件，装了 Word 的机器永远走不到 kit 腿。本格把降级通道单独钉死，caps 硬写 kit",
+   "desc": "强制走 Kit：真出图、图数达标、CHANNEL 只在成功时打，失败必须带原因行",
+   "steps": [
+    {
+     "cmd": [
+      "render",
+      "{FIX}/sample-report.docx",
+      "--out",
+      "{TMP}/rk",
+      "--pages",
+      "1"
+     ],
+     "env": {
+      "DOCWK_FORCE_KIT": "1"
      },
-     {
-      "cmd": [
-       "wps-convert",
-       "{FIX}/sample-report.docx",
-       "--to",
-       "docx",
-       "-o",
-       "{TMP}/b.docx"
-      ],
-      "env": {
-       "DOC_WORK_SUITE": "wps"
-      },
-      "exit": 0,
-      "contains": [
-       "CHANNEL=wps-com"
-      ],
-      "not": [
-       "Traceback"
-      ],
-      "min_kb": "{TMP}/b.docx=10"
-     }
+     "exit": 0,
+     "contains": [
+      "CHANNEL=kit",
+      "PNG=1/1"
+     ],
+     "not": [
+      "EEXIST",
+      "Traceback",
+      "CHANNEL=none"
+     ],
+     "min_kb": "{TMP}/rk/page-0001.png=10"
+    }
+   ]
+  },
+  {
+   "id": "wps-channel-label",
+   "tier": "full",
+   "requires": {
+    "caps": [
+     "word",
+     "kwps"
     ]
    },
-   {
-    "id": "fill-bad-shape",
-    "tier": "quick",
-    "requires": {
-     "caps": [
-      "python_docx"
+   "origin": "2026-12-16 第八份外部评测 P1-3：wps-convert 命中微软一侧时先 WPS_CONVERT_WARN 再照打 CHANNEL=wps-com，自相矛盾且这行最容易被抄进交付说明——Word 口径的版式真值被挂到 WPS 名下，两侧分页差就被藏进标签里。两侧都有 COM 的机器才能验，缺任一侧 SKIP",
+   "desc": "分列口径不许串标：ms 命中打 ms-com，wps 命中打 wps-com",
+   "steps": [
+    {
+     "cmd": [
+      "wps-convert",
+      "{FIX}/sample-report.docx",
+      "--to",
+      "docx",
+      "-o",
+      "{TMP}/a.docx"
+     ],
+     "env": {
+      "DOC_WORK_SUITE": "ms"
+     },
+     "exit": 0,
+     "contains": [
+      "CHANNEL=ms-com"
+     ],
+     "not": [
+      "CHANNEL=wps-com",
+      "Traceback"
+     ],
+     "min_kb": "{TMP}/a.docx=10"
+    },
+    {
+     "cmd": [
+      "wps-convert",
+      "{FIX}/sample-report.docx",
+      "--to",
+      "docx",
+      "-o",
+      "{TMP}/b.docx"
+     ],
+     "env": {
+      "DOC_WORK_SUITE": "wps"
+     },
+     "exit": 0,
+     "contains": [
+      "CHANNEL=wps-com"
+     ],
+     "not": [
+      "Traceback"
+     ],
+     "min_kb": "{TMP}/b.docx=10"
+    }
+   ]
+  },
+  {
+   "id": "fill-bad-shape",
+   "tier": "quick",
+   "requires": {
+    "caps": [
+     "python_docx"
+    ]
+   },
+   "origin": "2026-12-16 第八份外部评测 P2-2：--packs 喂 token 映射表经 data.get(\"packs\",[]) 变空转——「APPLY 改动 0 处 + OK」的假绿；[{find,replace}] 缺 para 键则在 int(pk[\"para\"]) 上抛裸 KeyError。usage-contract 只管「空参」，没管「参数齐而形态错」这另一半",
+   "desc": "形态错的两种 packs：退2 报形态不符、退1 报缺 para 键，都不许 Traceback 不许 OK",
+   "steps": [
+    {
+     "cmd": [
+      "pyliteral",
+      "fill_docx.py",
+      "{FIX}/sample-report.docx",
+      "{FIX}/fill-cjk-values.json",
+      "{TMP}/fake.docx",
+      "--packs"
+     ],
+     "exit": 2,
+     "contains": [
+      "形态不符"
+     ],
+     "not": [
+      "Traceback",
+      "OK ->"
      ]
     },
-    "origin": "2026-12-16 第八份外部评测 P2-2：--packs 喂 token 映射表经 data.get(\"packs\",[]) 变空转——「APPLY 改动 0 处 + OK」的假绿；[{find,replace}] 缺 para 键则在 int(pk[\"para\"]) 上抛裸 KeyError。usage-contract 只管「空参」，没管「参数齐而形态错」这另一半",
-    "desc": "形态错的两种 packs：退2 报形态不符、退1 报缺 para 键，都不许 Traceback 不许 OK",
-    "steps": [
-     {
-      "cmd": [
-       "pyliteral",
-       "fill_docx.py",
-       "{FIX}/sample-report.docx",
-       "{FIX}/fill-cjk-values.json",
-       "{TMP}/fake.docx",
-       "--packs"
-      ],
-      "exit": 2,
-      "contains": [
-       "形态不符"
-      ],
-      "not": [
-       "Traceback",
-       "OK ->"
-      ]
-     },
-     {
-      "cmd": [
-       "pyliteral",
-       "fill_docx.py",
-       "{FIX}/sample-report.docx",
-       "{FIX}/fill-badshape.json",
-       "{TMP}/bs.docx",
-       "--packs"
-      ],
-      "exit": 1,
-      "contains": [
-       "缺 para 键"
-      ],
-      "not": [
-       "Traceback",
-       "KeyError",
-       "OK ->"
-      ]
-     }
+    {
+     "cmd": [
+      "pyliteral",
+      "fill_docx.py",
+      "{FIX}/sample-report.docx",
+      "{FIX}/fill-badshape.json",
+      "{TMP}/bs.docx",
+      "--packs"
+     ],
+     "exit": 1,
+     "contains": [
+      "缺 para 键"
+     ],
+     "not": [
+      "Traceback",
+      "KeyError",
+      "OK ->"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "fill-bad-mode",
+   "tier": "quick",
+   "origin": "2026-12-17 第 10 份外部评测 F3：未知 mode 静默降级 frag、frag 空 old 逐位插字仍报成功、para 非数值裸 ValueError",
+   "desc": "packs 三种带病形态逐条判红退 1，不裸栈不假绿",
+   "requires": {
+    "caps": [
+     "python_docx"
     ]
-   }
-  
+   },
+   "steps": [
+    {
+     "cmd": [
+      "fill",
+      "{FIX}/sample-report.docx",
+      "{FIX}/fill-badmode.json",
+      "{TMP}/m1.docx",
+      "--packs"
+     ],
+     "exit": 1,
+     "contains": [
+      "未知 mode"
+     ],
+     "not": [
+      "Traceback"
+     ]
+    },
+    {
+     "cmd": [
+      "fill",
+      "{FIX}/sample-report.docx",
+      "{FIX}/fill-emptyold.json",
+      "{TMP}/m2.docx",
+      "--packs"
+     ],
+     "exit": 1,
+     "contains": [
+      "frag 空 old"
+     ],
+     "not": [
+      "Traceback",
+      "APPLY 改动 1 处"
+     ]
+    },
+    {
+     "cmd": [
+      "fill",
+      "{FIX}/sample-report.docx",
+      "{FIX}/fill-badpara.json",
+      "{TMP}/m3.docx",
+      "--packs"
+     ],
+     "exit": 1,
+     "contains": [
+      "para 非数值"
+     ],
+     "not": [
+      "Traceback"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "toc-patch-missing",
+   "tier": "quick",
+   "origin": "2026-12-17 第 10 份外部评测 F4：标题与 __PG__ 同 run 时 filled 0 missing 2 仍退 0 落盘，成品带 __PG__ 静默出厂",
+   "desc": "全 miss 判红退 1 不写文件，并给出 run 拆分出路",
+   "requires": {
+    "caps": [
+     "python_docx"
+    ]
+   },
+   "steps": [
+    {
+     "cmd": [
+      "toc-patch",
+      "{FIX}/toc-samerun.docx",
+      "{FIX}/toc-samerun-pages.json",
+      "{TMP}/tp.docx"
+     ],
+     "exit": 1,
+     "contains": [
+      "全部未命中",
+      "run 拆分"
+     ],
+     "not": [
+      "Traceback"
+     ],
+     "no_file": "{TMP}/tp.docx"
+    }
+   ]
+  },
+  {
+   "id": "measure-alias-args",
+   "tier": "full",
+   "origin": "2026-12-17 第 10 份外部评测 F2：v0.1.14 新增别名带 --keys/--app 即 TypeError（str+list），名册 30 格无一格带参转调——与 toc 链零覆盖同构的发布盲区",
+   "desc": "别名带参转调必须真起 Word 且逗号键拆真（PG= 行按键在场）",
+   "requires": {
+    "caps": [
+     "word",
+     "python_docx"
+    ]
+   },
+   "steps": [
+    {
+     "cmd": [
+      "word-measure",
+      "{FIX}/sample-report.docx",
+      "--keys",
+      "摘要,参考文献"
+     ],
+     "exit": 0,
+     "contains": [
+      "SUITE=ms",
+      "PAGES=",
+      "PG="
+     ],
+     "not": [
+      "TypeError",
+      "Traceback"
+     ]
+    }
+   ]
+  }
  ]
 }

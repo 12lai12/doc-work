@@ -113,3 +113,9 @@
 - 假绿长相：Word 另存的那份报 0 违规，WPS 存过的那份报 238 违规（2026-12-16 实测样本计数，以你的文件重测为准），全部指向 `rPr` 下的 `w14:textFill`；更坏的是老写法的「修复」会把这些合法元素挪到容器末尾，等于把合规标记改坏。
 - 探针：`python scripts/ooxml_normalize.py IN.docx --check` 看 `EXT 扩展命名空间子元素: … w14:textFill xN` 计数行＋「违规容器合计: 0」；同口径的入口是 `python scripts/docwk.py normalize IN.docx --check`。
 - 处置：定序判据只认 `w:`（wordprocessingml）命名空间的子元素，扩展命名空间元素原地保留、不计违规，只打 `EXT` 计数让痕迹看得见（已修，2026-12-16）；见到 EXT 行别当缺陷报给用户。
+
+## 18. Office 往自身 %TEMP% 导 PDF 会挂死（安全软件拦，落点判据）
+- 触发面：装了第三方安全软件的机器上，Word/KWPS 的 `ExportAsFixedFormat` 把 PDF 写到**进程当前 %TEMP% 同一目录**——换盘、换子目录都没用，只要落点==TEMP 就挂（第 10 份外部评测九组对照 9/9 无一反例；普通文件写 TEMP 正常，故只表现为「render 恒挂」）。
+- 假绿长相：COM 起进程、`T_OPEN`/`T_REPAG` 都正常打，之后无 `T_EXPORT`，300s 看门狗到点杀——像「Word 坏了」，其实是落点被拦；渲染腿恰是版式判据的根，整链静默不可用。
+- 探针：`docwk.py render IN.docx --out 目录 --pages 1` 看 stderr 的 `T_*` 步进行与 `EXPORT_TMP=` 行（v0.1.14 起中间 PDF 落 `DOC_WORK_TMP\pagepng` 或输出目录旁挂 `_tmp`，不再写 %TEMP%）；仍挂就拿同一份册子手工导两个落点对照（TEMP 一个、非 TEMP 一个）。
+- 处置：插件侧已把落点移出 TEMP（已修，2026-12-17）；同类拦截若复现，先确认 `EXPORT_TMP=` 指向哪里，再考虑 wps-convert CLI 腿（完全绕开 COM 导出）。

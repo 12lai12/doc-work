@@ -38,6 +38,7 @@ r"""docwk —— doc-work 的总入口（一个命令代替一串命令）。
   regress [--quick|--full] [--cell ID]             名册回归：历史翻车样本×判据矩阵（改 doc-work 必附输出）
   quick IN.pdf OUT.docx | quick IN.docx              轻档一键：判型→转换/探型→3 行收口（重任务禁用，见 §0 两档）
   setup [--core|--pdf]                 一键补依赖：--core 装核心档六包（含 pymupdf）；默认装 PDF 扩展档
+  sweep [--home D] [--cache D] [--yes]  卸载清场：dry-run 列三处残留，--yes 删戳认主的（宿主不会自动清）
 
 退出码：0 通过；1 断言失败；2 用法/输入错；3 渲染不出图；4 Word/COM 不可用（已尝试降级）；5 扫描件超范围（quick 判型）
 """
@@ -951,10 +952,20 @@ def cmd_render(argv):
             if progid:
                 cmd += ['-App', progid]
             rc, o, e = run_capture(cmd, timeout=300)
-        except subprocess.TimeoutExpired:
+        except subprocess.TimeoutExpired as te:
             _reap_word_pids(pidfile)
             sys.stderr.write('WORD_TIMEOUT=300s：Word 类 COM 出图超时，已按本次 PID 回执精确收尾（有窗口＝你在用，绝不代关）。'
-                             '分步耗时见上面 T_OPEN/T_REPAG/T_EXPORT 行；再跑可设 DOCWK_FORCE_KIT=1 直接走降级链。\n')
+                             '再跑可设 DOCWK_FORCE_KIT=1 直接走降级链。\n')
+            # 第 10 份外部评测 F5：曾让用户「见上面 T_* 行」却从不转发子进程输出——
+            # subprocess.run 超时已 kill 并回收残余管道，这里把抓到的分步计时原样透出。
+            _to = getattr(te, 'stderr', b'') or b''
+            _tt = getattr(te, 'output', None) or getattr(te, 'stdout', b'') or b''
+            if _to or _tt:
+                sys.stderr.write('WORD_TIMEOUT 子进程输出如下（SUITE/T_OPEN/T_REPAG/T_EXPORT 缺哪行，就断在哪一步）：\n')
+                if _tt:
+                    sys.stderr.write(_tt.decode('utf-8', 'ignore'))
+                if _to:
+                    sys.stderr.write(_to.decode('utf-8', 'ignore'))
             rc, o, e = 4, '', ''
         sys.stdout.write(o)
         if e:
@@ -1409,6 +1420,41 @@ def cmd_selftest(argv):
         except Exception as e:
             checks.append(('Excel 回归跑不起来: %s' % str(e)[:60], False))
 
+        # --- sweep 清场判据（第 11 份外部评测建议 2＋P3）：合成假树验「只认戳认主」 ---
+        import contextlib, io as _io
+        def _mk(p, stamp=None):
+            os.makedirs(p, exist_ok=True)
+            open(os.path.join(p, 'marker.txt'), 'w').write('x')
+            if stamp is not None:
+                json.dump({'plugin': stamp},
+                          open(os.path.join(p, '.dsh-plugin-stamp.json'), 'w', encoding='utf-8'))
+        hA = os.path.join(tmp, 'hA'); hB = os.path.join(tmp, 'hB'); hC = os.path.join(tmp, 'hC')
+        cA = os.path.join(tmp, 'cacheA')
+        _mk(os.path.join(hA, 'skills', 'doc-work'), SWEEP_PLUGIN)
+        _mk(os.path.join(hA, SWEEP_PLUGIN))          # 心跳目录按包名专属，无戳概念
+        _mk(cA)
+        _mk(os.path.join(hB, 'skills', 'doc-work'), 'other-plugin')
+        _mk(os.path.join(hC, 'skills', 'doc-work'))
+        with contextlib.redirect_stdout(_io.StringIO()):
+            rc_dry = cmd_sweep(['--home', hA, '--cache', cA])
+            # dry 态必须在 --yes 之前抓取：断言列表现场求值，届时 hA 三处早删掉了
+            _dry_kept = all(os.path.isdir(x) for x in (os.path.join(hA, 'skills', 'doc-work'),
+                                                       os.path.join(hA, SWEEP_PLUGIN), cA))
+            ownedB, keptB, _ab = _sweep_plan(hB, os.path.join(tmp, 'no-cache'))
+            rc_b = cmd_sweep(['--home', hB, '--cache', os.path.join(tmp, 'no-cache-B')])
+            rc_c = cmd_sweep(['--home', hC, '--cache', os.path.join(tmp, 'no-cache-C')])
+            rc_yes = cmd_sweep(['--home', hA, '--cache', cA, '--yes'])
+        checks += [
+            ('sweep dry 三处全认主且不落删',
+             rc_dry == 0 and ownedB == [] and len(keptB) == 1 and _dry_kept),
+            ('sweep 戳不认主保留', rc_b == 0 and os.path.isdir(os.path.join(hB, 'skills', 'doc-work'))),
+            ('sweep 无戳保留', rc_c == 0 and os.path.isdir(os.path.join(hC, 'skills', 'doc-work'))),
+            ('sweep --yes 只删认主三处',
+             rc_yes == 0 and not os.path.exists(os.path.join(hA, 'skills', 'doc-work'))
+             and not os.path.exists(os.path.join(hA, SWEEP_PLUGIN)) and not os.path.exists(cA)
+             and os.path.isdir(os.path.join(hB, 'skills', 'doc-work'))),
+        ]
+
         bad_n = 0
         for name, ok in checks:
             bad_n += 0 if ok else 1
@@ -1473,6 +1519,10 @@ def cmd_setup(argv):
     cmd = PS_HEAD + ['-File', ps]
     if argv and argv[0] == '--core':
         cmd += ['-Core']
+    # 第 10 份外部评测 F6：装包落点是「当前解释器」的 site-packages——宿主捆绑解释器是共享资产，
+    # 评测机一轮扩展档积累约 425MB 用户站却零提示。开口先讲影响面，并给隔离路线（不改行为）。
+    sys.stderr.write('NOTE setup 把包装进当前解释器的 site-packages（宿主捆绑解释器为多会话共享，重复扩展会积累数百 MB）。\n'
+                     '     想隔离：pip install --target <目录> -r requirements-pdf.txt，再把 DOC_WORK_LIBS 指到该目录（doctor 认它）。\n')
     rc, out, err = run_capture(cmd, timeout=1800)
     sys.stdout.write(out)
     sys.stderr.write(err)
@@ -1486,6 +1536,70 @@ def cmd_setup(argv):
         else:
             sys.stderr.write('SETUP_FAIL rc=%s——三源皆败多为网络/代理；退路是按 requirements.txt / requirements-pdf.txt 手工 pip\n' % rc)
     return rc
+
+
+SWEEP_PLUGIN = 'dsh-plugin-doc-work'
+
+
+def _sweep_plan(home, cache):
+    """清场判定的唯一实现：返回 (owned, kept, absent)。三处目标都只认「戳认主」——
+    技能副本必须有 .dsh-plugin-stamp.json 且 plugin==本包；无戳/戳不认主＝用户自己的东西，
+    保留并出声（与封装层 uninstallSweep 同一护栏、同一原则，第 11 份外部评测 P3 补归属）。"""
+    targets = [('skill-copy', os.path.join(home, 'skills', 'doc-work')),
+               ('heartbeat', os.path.join(home, SWEEP_PLUGIN)),
+               ('cache', cache)]
+    owned, kept, absent = [], [], []
+    for label, p in targets:
+        if not os.path.isdir(p):
+            absent.append('%s %s' % (label, p))
+            continue
+        if label == 'skill-copy':
+            sp = os.path.join(p, '.dsh-plugin-stamp.json')
+            plugin = None
+            try:
+                plugin = json.load(open(sp, encoding='utf-8')).get('plugin')
+            except Exception:
+                plugin = None
+            if plugin != SWEEP_PLUGIN:
+                why = '无戳' if not os.path.exists(sp) else ('戳不认主(plugin=%s)' % plugin)
+                kept.append('%s %s（%s，保留不动）' % (label, p, why))
+                continue
+        owned.append((label, p))
+    return owned, kept, absent
+
+
+def cmd_sweep(argv):
+    """卸载清场（第 11 份外部评测建议 2）：当前宿主（DSH 0.3.0-rc.3 实测）的停用/卸载链
+    不会回调 apply 返回的析构，材料化副本/心跳/缓存会留无主残骸——本命令把清理变成一条可跑的指令。
+    缺省 dry-run 只列清单（三相纪律：破坏性动作先 dry-run），--yes 才删；只删戳认主的目录。
+    pip --user 装的库是共享资源不清（README 卸载节给 pip uninstall 指路）。
+    --home/--cache 为测试与非常规落点开口（名册 selftest 用合成假树验判定）。"""
+    yes = '--yes' in argv
+    def _opt(name, dflt):
+        return argv[argv.index(name) + 1] if name in argv and argv.index(name) + 1 < len(argv) else dflt
+    home = _opt('--home', os.environ.get('DSH_HOME') or os.path.join(os.path.expanduser('~'), '.dsh'))
+    cache = _opt('--cache', os.path.join(os.path.expanduser('~'), '.cache', 'doc-work'))
+    owned, kept, absent = _sweep_plan(home, cache)
+    print('SWEEP scanned=%d owned=%d kept=%d absent=%d' % (3, len(owned), len(kept), len(absent)))
+    for line in kept:
+        print('KEEP  ' + line)
+    for line in absent:
+        print('ABSENT ' + line)
+    for label, p in owned:
+        if yes:
+            try:
+                shutil.rmtree(p)
+                print('DELETED %s %s' % (label, p))
+            except Exception as e:
+                print('FAIL  %s %s 删除失败: %s（可能被 Office 占用，关掉再跑或重启后手删）' % (label, p, str(e)[:80]))
+                return 1
+        else:
+            print('DRY   %s %s（--yes 才删）' % (label, p))
+    if not yes and owned:
+        print('DRY-RUN 未写未删：核对清单后加 --yes')
+    if owned or kept:
+        print('NOTE pip --user 装进解释器的库不在清场范围（共享资源），指路: python -m pip uninstall -r requirements-pdf.txt')
+    return 0
 
 
 def cmd_pptx_spec(argv):
@@ -1858,7 +1972,8 @@ def _measure_pass(script, argv, usage):
     while i < len(argv):
         a = argv[i]
         if a in ('--app', '--keys', '--pidfile') and i + 1 < len(argv):
-            args += {'--app': '-App', '--keys': '-Keys', '--pidfile': '-PidFile'}[a] + [argv[i + 1]]
+            # 第 10 份外部评测 F2：曾写成 {...}[a] + [argv[i+1]]（str+list 必抛 TypeError，带任一参即崩）
+            args += [{'--app': '-App', '--keys': '-Keys', '--pidfile': '-PidFile'}[a], argv[i + 1]]
             i += 2
         else:
             args.append(a)          # 其余原样透传（-Tol 之类 ps1 参数直接写）
@@ -1898,11 +2013,12 @@ ROUTES = {
     'doctor': cmd_doctor,
     'images': lambda a: cmd_pass('ref_images.py', a),
     'selftest': cmd_selftest, 'lint': cmd_lint, 'regress': cmd_regress, 'quick': cmd_quick, 'setup': cmd_setup,
+    'sweep': cmd_sweep,
 }
 
 
 # 不需要位置参数的子命令；其余子命令空参必须打 usage，不能泄漏内部异常（外部评测 P2-1）
-NO_ARG_SUBS = ('doctor', 'selftest', 'lint', 'regress', 'setup')
+NO_ARG_SUBS = ('doctor', 'selftest', 'lint', 'regress', 'setup', 'sweep')
 
 
 def _usage_of(sub):

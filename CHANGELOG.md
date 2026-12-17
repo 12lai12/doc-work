@@ -2,6 +2,58 @@
 
 遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与语义化版本。
 
+## v0.1.14 - 2026-12-17
+
+第 10 份外部评测（v0.1.14 包使用报告，附 128 文件原始证据包）F1–F6 收口版：六条行为级修复；
+另经物化码核对确认第 9 份评测 D3（无 BOM UTF-16BE 书签）上轮漏修，一并补上；新增 `docwk.py sweep`
+显式清场（第 11 份评测：宿主停用/卸载链不回调插件析构）。名册 30→33 格、样本 +5。
+
+### 修复
+
+- **`word-measure`/`pptx-measure` 别名带参即崩**（F2）：`_measure_pass` 写的是 `{...}[a] + [argv[i+1]]`——
+  str+list，`--app/--keys/--pidfile` 任一都在 TypeError 上崩退 2。该别名是 v0.1.13 新增入口、名册 30 格
+  无一格带参转调（与第八份「toc 链零覆盖」同构的发布盲区）。改为包一层列表；连带修复：`--keys 「一、,二、」`
+  这类逗号串经 pwsh -File 绑定成单元素数组，usage 承诺的逗号形态此前从不命中——word_measure.ps1 内按逗号拆真。
+  名册新增 full 档 `measure-alias-args`（真起 Word，PG= 行须逐键在场）。
+- **`fill --packs` 三种静默假绿全咬**（F3）：未知 mode（如 replace）曾静默降级成 frag；frag 的空 old 是
+  合法子串（空串恒在段内），会把新文本逐位插进每个字符之间、产物已废仍报「APPLY 改动 1 处」退 0；
+  para 填成标题字符串曾抛裸 ValueError traceback。现未知 mode/frag 空 old/para 非数值逐条记 report 判红退 1、
+  该 pack 不执行，负索引一并归「越界」。名册新增 quick 档 `fill-bad-mode`（三步三样本）。
+- **`toc-patch` 全 miss 不再退 0**（F4）：标题与 `__PG__` 同一 run 时取不到标题，filled 0 missing 2 曾照旧
+  落盘退 0——成品带 `__PG__` 静默出厂（第 8 份 B3 已见一例、当时只备注未判缺陷）。现全 miss 退 1、不写文件、
+  提示「检查 run 拆分」；全文无 `__PG__` 时打 WARN 行。名册新增 quick 档 `toc-patch-missing`（样本 toc-samerun.docx）。
+- **渲染腿中间 PDF 离开 %TEMP%**（F1）：`word_pagepng.ps1` 曾硬编码 `GetTempPath()`——装安全软件的机器上
+  「Office 向自身 %TEMP% 导 PDF」必挂（九组对照 9/9 无一反例；Word 与 KWPS 同挂、普通文件写 TEMP 正常），
+  render 恒卡在 T_REPAG 之后，版式判据整链不可用，满档名册第 12 格也断在这。改 `DOC_WORK_TMP\pagepng`，
+  缺省落输出目录同级旁挂 `<out>._tmp`，并打 `EXPORT_TMP=` 契约行；catch/无光栅器/页全越界/成功四条退出路径
+  收尾删中间产物。thesis-e2e 的 render 步补 `EXPORT_TMP=` 断言；pitfalls §18 记判据。
+- **render 超时透出子进程 T_* 行**（F5）：超时消息曾让人「见上面 T_OPEN/T_REPAG 行」而入口超时分支从不
+  转发子进程输出——评测方本轮只能手工复刻 .ps1 才定位到断点。现随退 4 打出 subprocess.run 超时回收到的部分输出，
+  并写明 T_* 缺哪行就断在哪一步。
+- **`setup` 开口先报影响面**（F6）：装包落点是当前解释器 site-packages（宿主捆绑解释器多会话共享），
+  评测机一轮扩展档积累约 425MB 用户站零提示。现执行前打 NOTE 行，并给 `pip --target`＋`DOC_WORK_LIBS` 隔离路线；行为不变。
+- **无 BOM 的 UTF-16BE 书签标题**（第 9 份评测 D3，物化码核对确认上轮未修）：`toc_from_pdf.py` 的 `decode_title`
+  仅在字节头 FE FF 时转 UTF-16BE，WPS kwpsconvert 导出件的不带 BOM hex 中文标题整串 latin-1 乱码（页码仍对）。
+  现偶长且「存在高字节 00 的对」或「≥1/3 低字节在拉丁可显区外」任一命中转 UTF-16BE；否则维持 latin-1
+  （PDF 规范缺省，纯 ASCII 偶长标题不误伤）。
+
+### 新增
+
+- **`docwk.py sweep [--home D] [--cache D] [--yes]` 显式卸载清场**：第 11 份评测证实 DSH 0.3.0-rc.3 的停用/卸载
+  链不会调用 apply 返回的析构——v0.1.14 宣称的「自动清场」在现宿主从不发生。sweep 缺省 dry-run 列三处
+  （材料化副本/心跳/缓存）与归属判定，`--yes` 才删，且只删戳认主的目录（无戳/他人戳 KEEP 不动）；
+  pip --user 库属共享资源不清。判定并入 selftest 四格（合成假树：dry 不删/他人戳留/无戳留/--yes 删认主三处）。
+- 样本 +5：`fill-badmode/fill-emptyold/fill-badpara.json`、`toc-samerun.docx`（配 `toc-samerun-pages.json`）；
+  make_fixtures 形态断言 39→41（含同 run 反形态回扫）。名册 30→**33 格**——三格全钉第 10 份报的真实翻车形态。
+
+### 门数据（2026-12-17，本机＝Office 16＋WPS 12 双套件＋Kit）
+
+门数据：`skill_lint` FAIL 0／WARN 0（ps1 8/8 带 BOM、SKILL 140 行、pitfalls 122 行）；`selftest` FAIL 0（20 项，含 sweep 归属判定 4 项）；
+`make_fixtures --check` 形态断言 41 项 FAIL 0；终树 `regress --full --strict` **33 格绿 33／红 0／跳过 0**（本机双套件＋Kit 真跑），
+新增三格（`measure-alias-args`／`fill-bad-mode`／`toc-patch-missing`）首跑全绿。`entry-interpreter` 此前两轮整册的假红
+（外层多设 `DOC_WORK_LIBS` 让裸 venv 跳过重解，与上轮同因）在本轮基线口径（只设 `DOC_WORK_TMP`）整册下直接绿、无需补跑——坐实环境假红。
+F2 手工复算链在场：`--keys 摘要,参考文献` 真起 Word、PG= 逐键行输出；F5 进程内探针触发超时、T_* 行随退 4 透出；F1 渲图后无中间 PDF 残留。
+
 ## v0.1.13 - 2026-12-16
 
 第八份外部实测报告（0.1.13 包 / 本报告时点）修复版：三条 P1、三条 P2、七条 P3 全落行为层；

@@ -57,10 +57,20 @@ def main():
             if '__PG__' in r.text:
                 r.text = r.text.replace('__PG__', pg)
         filled.append((name, pg))
-    doc.save(dst)
     print('filled', len(filled), 'missing', len(missing), missing)
     for n, g in filled:
         print('  ', n, '->', g)
+    # 第 10 份外部评测 F4：曾出现 filled 0 missing 2 仍退 0 落盘——成品带着 __PG__ 静默出厂。
+    # 全 miss 几乎必是形态问题：标题与 __PG__ 挤在同一 run（取标题逻辑跳过含 __PG__ 的 run）
+    # 或 pages.json 的 level==0 标题对不上。此时不写文件，退 1 给出路。
+    if not filled and missing:
+        sys.stderr.write("FAIL __PG__ 全部未命中（filled 0 / missing %d）：未写文件。"
+                         "检查 run 拆分——① 目录段里标题与 __PG__ 若同一 run，取不到标题（两遍法产物应拆开）；"
+                         "② pages.json 中 level==0 的 title 与段内 run 文本是否逐字对得上。" % len(missing) + chr(10))
+        sys.exit(1)
+    if not filled and not missing:
+        print('WARN 全文没找到含 __PG__ 的段落：确认输入是待回填的目录草稿（两遍法第一遍产物），否则本次 0 改动不算回填成功')
+    doc.save(dst)
 
 if __name__ == '__main__':
     main()

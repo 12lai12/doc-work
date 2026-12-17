@@ -87,7 +87,15 @@ if (-not $Target) { Write-Output "NO_WORD_COM: Word.Application 与 KWPS.Applica
 Stop-OfficeGhost -Target $Target -Quiet   # 起前预清理不出声（外部评测 P3）
 Start-Sleep -Milliseconds 300
 
-$pdf = Join-Path ([System.IO.Path]::GetTempPath()) ("wp_" + [guid]::NewGuid().ToString("N") + ".pdf")
+# 第 10 份外部评测 F1：中间 PDF 曾固定写 GetTempPath()——装了安全软件的机器上
+# 「Office 向自身 %TEMP% 导 PDF」必挂死（九组对照 9/9 无一反例；Word 与 KWPS 同挂，
+# 换盘换目录都挂，只要落点==TEMP）。落点改 DOC_WORK_TMP\pagepng，无则输出目录同级的旁挂目录；
+# 一律不写 %TEMP%。EXPORT_TMP= 行给排查者一眼看清落点。
+if ($env:DOC_WORK_TMP) { $tmpRoot = Join-Path $env:DOC_WORK_TMP 'pagepng' }
+else { $tmpRoot = "$outAbs._tmp" }
+New-Item -ItemType Directory -Force -Path $tmpRoot | Out-Null
+$pdf = Join-Path $tmpRoot ("wp_" + [guid]::NewGuid().ToString("N") + ".pdf")
+Write-Output ("EXPORT_TMP=" + $tmpRoot)
 $w = $null; $doc = $null
 try {
   $preIds = Get-OfficePids $Target
@@ -112,6 +120,8 @@ try {
 }
 catch {
   Write-Output ("WORD_COM_FAIL: " + $_.Exception.Message + " → 受限沙箱请改走 Kit render（见 references/environment.md）")
+  Remove-Item -LiteralPath $pdf -Force -ErrorAction SilentlyContinue
+  if ($tmpRoot -notlike ('*' + [IO.Path]::DirectorySeparatorChar + 'pagepng')) { Remove-Item -Recurse -Force -LiteralPath $tmpRoot -ErrorAction SilentlyContinue }
   exit 4
 }
 finally {
@@ -125,7 +135,7 @@ finally {
 $over = @($nums | Where-Object { $_ -gt $total })
 if ($over.Count -gt 0) {
   $nums = @($nums | Where-Object { $_ -le $total })
-  if ($nums.Count -eq 0) { Write-Output "要的页全部超界（文档共 $total 页）"; exit 3 }
+  if ($nums.Count -eq 0) { Write-Output "要的页全部超界（文档共 $total 页）"; Remove-Item -LiteralPath $pdf -Force -ErrorAction SilentlyContinue; Remove-Item -Recurse -Force -LiteralPath $tmpRoot -ErrorAction SilentlyContinue; exit 3 }
   Write-Output ("OUT_OF_RANGE=" + ($over -join ",") + "（文档共 $total 页，以下按剩余页号执行）")
   $pageList = ($nums -join ","); $expected = $nums.Count
 }
@@ -141,10 +151,12 @@ if ($NodeExe -and $LoCli) {
 } else {
   Write-Output 'NO_RASTERIZER: 既没有 Kit（DOC_WORK_KIT_CLI/DOC_WORK_NODE）也没传 -PyExe——PDF 已导出但渲不成图'
   Remove-Item -LiteralPath $pdf -Force -ErrorAction SilentlyContinue
+  Remove-Item -Recurse -Force -LiteralPath $tmpRoot -ErrorAction SilentlyContinue
   exit 4
 }
 Write-Output ("RASTER=" + $raster)
 Remove-Item -LiteralPath $pdf -Force -ErrorAction SilentlyContinue
+Remove-Item -Recurse -Force -LiteralPath $tmpRoot -ErrorAction SilentlyContinue
 
 $imgs = @(Get-ChildItem -LiteralPath $outAbs -Filter "page-*.png" -ErrorAction SilentlyContinue)
 Write-Output ("PNG=" + $imgs.Count + "/" + $expected + " -> " + $outAbs)

@@ -26,6 +26,12 @@ r"""生成 fixtures/ 下的合成替身样本（一条命令，幂等覆盖）�
                       3 个带 outlineLvl 的一级标题 + 正文 + 表注 + 表格 + 页脚 PAGE 域。
                       喂 thesis-e2e 四连：check 绿 → Word 实测页数 → 按页渲图 → 越页诚实退 3。
 
+  fill-badmode / fill-emptyold / fill-badpara.json + toc-samerun.docx（配 toc-samerun-
+                      pages.json）  第 10 份外部评测 F3/F4 反形态（2026-12-17）：三种带病 packs
+                      与「标题与 __PG__ 同 run」的目录段。正确行为分别是退 1 报「未知 mode」/
+                      退 1 报「frag 空 old」/ 退 1 报「para 非数值」/ 全 miss 退 1 不写文件——
+                      旧码全部静默产绿或裸栈。
+
 全部内容为合成假信息（示例人员 / 示例科技有限公司 / 某某大学（示例）），不含任何真实个人信息。
 
 用法：
@@ -314,6 +320,31 @@ def build_bookmarked(x, out):
 
 
 FILL_BADSHAPE = [{"find": "示例", "replace": "占位"}]   # 缺 para 键：apply_packs 曾在 int(pk["para"]) 抛裸 KeyError
+
+# 第 10 份外部评测 F3 的三种带病形态（旧行为：未知 mode 静默降级 frag、
+# frag 空 old 逐位插字仍报成功、para 非数值裸 traceback——全部现应判红退 1）
+FILL_BADMODE = [{"para": 1, "mode": "replace", "old": "", "new": "示例新文本。"}]
+FILL_EMPTYOLD = [{"para": 1, "mode": "frag", "old": "", "new": "示例新文本。"}]
+FILL_BADPARA = [{"para": "内容提要", "mode": "full", "new": "示例新文本。"}]
+
+
+def build_toc_samerun(x, out):
+    r"""标题与 __PG__ 同 run 的目录段（第 10 份外部评测 F4 反形态样本）。
+
+    翻过的车：toc_patch 从「不含 __PG__ 的首个 run」取标题，生产者没拆 run 时永远取不到，
+    filled 0 missing 2 却照旧落盘退 0——成品带着 __PG__ 静默出厂。正确行为：全 miss 退 1、
+    不写文件、提示查 run 拆分。"""
+    doc = x.docx.Document()
+    x.page_a4(doc)
+    for t in ("第 1 章 示例", "第 2 章 示例"):
+        p = doc.add_paragraph()
+        r = p.add_run(t + "..........__PG__")   # 一整个 run：标题与占位拆不开
+        r.font.size = x.Pt(12)
+    doc.save(out)
+
+
+TOC_SAMERUN_PAGES = [{"title": "第 1 章 示例", "level": 0, "page": 1},
+                     {"title": "第 2 章 示例", "level": 0, "page": 2}]
 
 
 # ---------------------------------------------------------------- 样本四：坏 xref 扫描件
@@ -778,6 +809,15 @@ def gen(out):
     bp = os.path.join(out, "fill-badshape.json")
     open(bp, "w", encoding="utf-8").write(json.dumps(FILL_BADSHAPE, ensure_ascii=False) + chr(10))
     jobs.append(("fill-badshape.json", bp))
+    # 第 10 份外部评测：fill 三种带病形态 + toc-patch 同 run 反形态（配套名册三新格）
+    for nm, obj in (("fill-badmode.json", FILL_BADMODE), ("fill-emptyold.json", FILL_EMPTYOLD),
+                    ("fill-badpara.json", FILL_BADPARA), ("toc-samerun-pages.json", TOC_SAMERUN_PAGES)):
+        jp = os.path.join(out, nm)
+        open(jp, "w", encoding="utf-8").write(json.dumps(obj, ensure_ascii=False) + chr(10))
+        jobs.append((nm, jp))
+    sp = os.path.join(out, "toc-samerun.docx")
+    build_toc_samerun(x, sp)
+    jobs.append(("toc-samerun.docx", sp))
     # 第四轮外部评测（P1-1/P1-2/P2-2/P1-3）的反形态样本：判据以前看不见的那些形态
     for name, fn in (("heading-style.docx", build_heading_style),
                      ("chapter-outline.docx", build_chapter_outline),
@@ -804,7 +844,9 @@ def verify(out, pymupdf, pypdf):
     files = ["form-baseline.docx", "sample-report.docx", "resume.pdf", "pdf-broken-xref.pdf",
              "heading-style.docx", "chapter-outline.docx", "order-violation.docx",
              "fill-cjk.docx", "fill-cjk-values.json",
-             "bookmarked.pdf", "fill-badshape.json"]
+             "bookmarked.pdf", "fill-badshape.json",
+             "fill-badmode.json", "fill-emptyold.json", "fill-badpara.json",
+             "toc-samerun.docx", "toc-samerun-pages.json"]
     total = 0
     present = 0
     for f in files:
@@ -878,8 +920,22 @@ def verify(out, pymupdf, pypdf):
                     "中文=%s ASCII=%s 带空格=%s" % ("{{姓名}}" in raw, "{{dept}}" in raw, "{{ 职务 }}" in raw))
             except Exception as fe:
                 say("样本形态 fill-cjk.docx", False, "回读异常 %s" % fe)
+        # toc-samerun 形态回扫：翻车形态＝标题与 __PG__ 同一个 w:t 文本节点，拆不成两半；
+        # 形态不在则名册 toc-patch-missing 格是假绿。
+        sc = os.path.join(out, "toc-samerun.docx")
+        if os.path.exists(sc):
+            try:
+                z3 = zipfile.ZipFile(sc)
+                raw3 = z3.read("word/document.xml").decode("utf-8", "ignore")
+                z3.close()
+                same = (">第 1 章 示例..........__PG__<" in raw3) and (">第 2 章 示例..........__PG__<" in raw3)
+                say("样本形态 toc-samerun.docx 标题与 __PG__ 同节点", same,
+                    "两段各一个 w:t" if same else "被拆成多节点，反形态不成立")
+            except Exception as ce:
+                say("样本形态 toc-samerun.docx", False, "回读异常 %s" % ce)
+
         for nm in ("heading-style.docx", "chapter-outline.docx", "order-violation.docx",
-                   "fill-cjk.docx", "deck-overflow.pptx"):
+                   "fill-cjk.docx", "toc-samerun.docx", "deck-overflow.pptx"):
             fp2 = os.path.join(out, nm)
             if not os.path.exists(fp2):
                 continue
